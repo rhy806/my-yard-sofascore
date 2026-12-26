@@ -81,8 +81,32 @@ let editingPostId = null;
 const urlParams = new URLSearchParams(window.location.search);
 const isAdminPath = /^\/admin(\/|$)/i.test(window.location.pathname);
 const wantsAdmin = isAdminPath || (urlParams.get('admin') === '1');
-const userId = tg.initDataUnsafe?.user?.id ? Number(tg.initDataUnsafe.user.id) : null;
-let isAdmin = (userId === ADMIN_TELEGRAM_ID);
+
+function getTelegramUserId() {
+  const webApp = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : tg;
+  const unsafeId = webApp?.initDataUnsafe?.user?.id;
+  if (unsafeId) return Number(unsafeId);
+
+  // Резервное извлечение user.id из initData или хэша tgWebAppData
+  try {
+    const rawInit = webApp?.initData || new URLSearchParams((window.location.hash || '').replace(/^#/, '')).get('tgWebAppData') || '';
+    if (rawInit) {
+      const userJson = new URLSearchParams(rawInit).get('user');
+      if (userJson) {
+        const parsed = JSON.parse(userJson);
+        if (parsed && parsed.id) return Number(parsed.id);
+      }
+    }
+  } catch (e) {}
+  return null;
+}
+
+function isTelegramAdmin() {
+  return getTelegramUserId() === ADMIN_TELEGRAM_ID;
+}
+
+const userId = getTelegramUserId();
+let isAdmin = isTelegramAdmin();
 window.isAdmin = isAdmin;
 
 const ADMIN_AUTH_STORAGE_KEY = 'topbin_admin_auth_hash';
@@ -250,6 +274,11 @@ function configureAdminAuthModal(mode) {
 }
 
 async function openAdminAuthModal() {
+  if (isTelegramAdmin()) {
+    enableAdminSession(null, false);
+    switchMainTab('admin', document.getElementById('admin-nav-btn'));
+    return;
+  }
   const storedHash = await fetchStoredAdminPasswordHash();
   if (!storedHash) {
     configureAdminAuthModal('setup');
@@ -350,7 +379,9 @@ async function submitAdminAuthForm(event) {
 }
 
 async function initAdminAccessOnLoad() {
-  if (isAdmin) {
+  if (isTelegramAdmin() || isAdmin) {
+    isAdmin = true;
+    applyAdminUIVisibility();
     if (wantsAdmin) switchMainTab('admin', document.getElementById('admin-nav-btn'));
     return;
   }
