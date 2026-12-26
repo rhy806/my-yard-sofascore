@@ -1,0 +1,994 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>TopBin — ФК Яйц | Статистика и матчи</title>
+  <link rel="icon" type="image/png" href="data:image/png;base64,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">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+  <!-- ВЕРХНЯЯ ШАПКА ПОРТАЛА (SOFASCORE HEADER) -->
+  <header class="sofa-topbar">
+    <div class="sofa-topbar-inner">
+      <div class="sofa-brand" onclick="closeAllModals(); switchMainTab('details', document.querySelector('.top-tab-btn'))">
+        <div class="sofa-brand-mark">
+          <img src="data:image/png;base64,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" alt="TopBin" class="sofa-portal-logo">
+        </div>
+        <div class="sofa-brand-text">
+          <span class="sofa-brand-title">TopBin</span>
+        </div>
+      </div>
+
+      <div class="sofa-topbar-meta">
+        <div class="theme-switcher" id="theme-switcher" role="group" aria-label="Выбор темы">
+          <button type="button" class="theme-dot active" data-theme="purple" title="Черно-фиолетовая" onclick="setAppTheme('purple')"></button>
+          <button type="button" class="theme-dot" data-theme="green" title="Черно-зеленая" onclick="setAppTheme('green')"></button>
+          <button type="button" class="theme-dot" data-theme="blue" title="Темно-синяя" onclick="setAppTheme('blue')"></button>
+          <button type="button" class="theme-dot" data-theme="light" title="Светлая" onclick="setAppTheme('light')"></button>
+        </div>
+        <span class="sofa-season-pill" id="topbar-season-pill">Сезон 2026</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="sofa-shell">
+    <div id="tab-team" class="tab-page active">
+
+      <!-- КАРТОЧКА КЛУБА В СТИЛЕ SOFASCORE -->
+      <div class="team-header">
+        <div class="team-title-row">
+          <div class="team-identity-block">
+            <div class="team-name-row">
+              <div class="team-name">ФК Яйц</div>
+            </div>
+            <div class="team-submeta">
+              <span class="flag-label"><svg class="country-flag-svg" viewBox="0 0 18 12" aria-hidden="true"><rect width="18" height="4" y="0" fill="#ffffff"/><rect width="18" height="4" y="4" fill="#0039a6"/><rect width="18" height="4" y="8" fill="#d52b1e"/></svg>Россия</span>
+              <span class="dot-sep">•</span>
+              <span id="header-squad-count">9 игроков</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="top-nav-tabs">
+          <button class="top-tab-btn active" onclick="switchMainTab('details', this)">Детали</button>
+          <button class="top-tab-btn" onclick="switchMainTab('matches', this)">Матчи</button>
+          <button class="top-tab-btn" onclick="switchMainTab('squad', this)">Состав</button>
+          <button class="top-tab-btn" onclick="switchMainTab('top', this)">Лучшие игроки</button>
+        </div>
+      </div>
+
+      <!-- ВКЛАДКА 1: ДЕТАЛИ -->
+      <div id="tab-details" class="tab-content active">
+        <div class="sofa-details-grid">
+          <div class="sofa-col-main">
+            <div class="sofa-block-header">
+              <span class="section-title">Следующий матч</span>
+            </div>
+            <div id="upcoming-match-widget"></div>
+
+            <div class="sofa-block-header" style="margin-top:16px;">
+              <span class="section-title">Форма команды</span>
+              <span class="sofa-block-sub">Последние матчи</span>
+            </div>
+            <div id="team-form-widget" class="card">
+              <div class="sofa-empty-inline">Недостаточно матчей для аналитики</div>
+            </div>
+          </div>
+
+          <div class="sofa-col-side">
+            <div class="sofa-block-header">
+              <span class="section-title">Сводка сезона</span>
+              <span class="sofa-block-sub">Все турниры</span>
+            </div>
+            <div id="team-stats-widget" class="card">
+              <div class="sofa-empty-inline">Загрузка статистики...</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ВКЛАДКА 2: МАТЧИ -->
+      <div id="tab-matches" class="tab-content">
+        <div class="sofa-block-header">
+          <span class="section-title">Календарь и результаты</span>
+          <span class="sofa-block-sub" id="matches-count-label">Сезон 2026</span>
+        </div>
+        <div id="matches-list" class="sofa-matches-panel">Загрузка...</div>
+      </div>
+
+      <!-- ВКЛАДКА 3: СОСТАВ -->
+      <div id="tab-squad" class="tab-content">
+        <div id="squad-list-container">Загрузка состава...</div>
+      </div>
+
+      <!-- ВКЛАДКА 4: ЛУЧШИЕ ИГРОКИ -->
+      <div id="tab-top" class="tab-content">
+        <div class="sofa-block-header" style="align-items:center;">
+          <span class="section-title">Лидеры команды</span>
+          <select id="top-season-select" class="season-inline-select" onchange="onTopSeasonFilterChange(this.value)"></select>
+        </div>
+        <div class="sofa-top-grid">
+          <div class="card sofa-featured-rating-card" id="top-rating-card"></div>
+          <div class="card" id="top-goals-card"></div>
+          <div class="card" id="top-assists-card"></div>
+          <div class="card" id="top-defense-card"></div>
+          <div class="card" id="top-saves-card"></div>
+          <div class="card" id="top-matches-card"></div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- ВКЛАДКА 5: ПОДПИСКИ -->
+    <div id="tab-subscriptions" class="tab-content">
+      <div class="sofa-page-heading">
+        <h2>⭐ Избранные игроки</h2>
+        <p>Отслеживайте статистику и матчи подписанных футболистов</p>
+      </div>
+      <div id="subscriptions-list-container">Загрузка подписок...</div>
+    </div>
+
+    <!-- ВКЛАДКА НОВОСТИ -->
+    <div id="tab-news" class="tab-content">
+      <div class="sofa-page-heading">
+        <h2>📰 Аналитика и обзоры</h2>
+        <p>Отчеты по матчам и индивидуальным выступлениям игроков</p>
+      </div>
+
+      <!-- Форма создания поста (скрыта для обычных пользователей) -->
+      <div id="news-admin-form" class="news-admin-card" style="display: none;">
+        <div class="news-admin-title">➕ Опубликовать материал</div>
+
+        <input type="file" id="news-file-input" multiple accept="image/*,video/*" style="display:none;">
+
+        <button type="button" class="file-select-btn" onclick="document.getElementById('news-file-input').click()">
+          📂 Выбрать фото или видео из медиатеки
+        </button>
+        <div id="news-file-name" class="file-name-hint">Файл не выбран</div>
+
+        <textarea id="news-caption-input" rows="4" placeholder="Введите текст обзора или новости..."></textarea>
+
+        <button type="button" class="publish-btn" onclick="saveNewsPost()">Опубликовать</button>
+      </div>
+
+      <div id="news-feed">
+        <div class="news-empty-card">Посты отсутствуют</div>
+      </div>
+    </div>
+
+    <!-- ВКЛАДКА АДМИНКА -->
+    <div id="tab-admin" class="tab-content">
+      <div class="sofa-page-heading">
+        <h2>⚙️ Панель администратора</h2>
+        <p>Управление матчами, расстановками, рейтингами и составом</p>
+      </div>
+
+      <!-- 1. СВОРАЧИВАЕМЫЙ РЕДАКТОР МАТЧА -->
+      <div class="card" id="card-match-form">
+        <div class="card-accordion-header" onclick="toggleAccordion('card-match-form')">
+          <h4 id="form-title">➕ Добавить / Редактировать матч</h4>
+          <div class="accordion-icon">▼</div>
+        </div>
+
+        <div class="card-body">
+          <label class="sofa-field-label">Статус матча</label>
+          <select id="match_status" onchange="toggleAdminFields()">
+            <option value="finished">Завершенный матч</option>
+            <option value="friendly">Товарищеский матч</option>
+            <option value="upcoming_roster">Предстоящий матч (Заявка)</option>
+            <option value="upcoming_lineup">Предстоящий матч (Расстановка)</option>
+          </select>
+
+          <label class="sofa-field-label">Команда 1 и Команда 2</label>
+          <div class="sofa-two-inputs">
+            <input type="text" id="team1" placeholder="Команда 1 (например, ФК Яйц)">
+            <input type="text" id="team2" placeholder="Команда 2 (например, ФК ХЗ)">
+          </div>
+
+          <div class="sofa-two-inputs">
+            <div>
+              <label id="label-score" class="sofa-field-label">Счет матча</label>
+              <input type="text" id="score" placeholder="например, 10 : 5">
+            </div>
+            <div>
+              <label class="sofa-field-label">Дата</label>
+              <input type="date" id="match_date">
+            </div>
+          </div>
+
+          <!-- БЛОК ПОСЛЕДОВАТЕЛЬНОСТИ ГОЛОВ В АДМИНКЕ -->
+          <div id="group-goals">
+            <label class="sofa-field-label">⚽ Хронология забитых голов</label>
+            <datalist id="squad-names-datalist"></datalist>
+            <div id="goals-builder-container"></div>
+            <button type="button" class="form-btn sofa-btn-secondary" onclick="addGoalToBuilder()">+ Добавить гол в хронологию</button>
+          </div>
+
+          <!-- БЛОК MVP -->
+          <div id="group-mvp">
+            <label class="sofa-field-label">Игрок матча (MVP)</label>
+            <select id="best_player"></select>
+          </div>
+
+          <hr class="sofa-divider">
+
+          <!-- ЗАЯВКА (МАССОВЫЙ ВЫБОР) -->
+          <div id="group-roster" style="display:none;">
+            <label class="sofa-section-accent">📋 Список заявленных игроков</label>
+            <div id="roster-list" class="roster-checklist"></div>
+          </div>
+
+          <!-- РАССТАНОВКА И ПОЛЕ -->
+          <div id="group-pitch">
+            <label class="sofa-section-accent">📐 Тактическая расстановка (5+1)</label>
+            <div class="sofa-hint-note">
+              Нажмите на игрока для расчета рейтинга • Перетаскивайте по полю для смены схемы • Удерживайте для замены игрока.
+            </div>
+            <div class="team-toggle-group" style="margin-top:10px;">
+              <button id="admin-t1-btn" class="team-toggle-btn active" type="button" onclick="selectAdminLineupTeam(1)">Команда 1</button>
+              <button id="admin-t2-btn" class="team-toggle-btn" type="button" onclick="selectAdminLineupTeam(2)">Команда 2</button>
+            </div>
+
+            <div class="admin-phase-row">
+              <div class="admin-phases-bar" id="admin-phases-bar"></div>
+            </div>
+
+            <div class="formation-presets-wrap">
+              <span class="sofa-field-label" style="margin:0 0 6px 0;">Схема расстановки:</span>
+              <div class="formation-presets-bar" id="admin-formation-presets"></div>
+            </div>
+
+            <div class="pitch-container" id="admin-pitch">
+              <div class="pitch-stripes"></div>
+              <div class="pitch-outer-lines"></div>
+              <div class="pitch-line-center"></div>
+              <div class="pitch-circle-center"></div>
+              <div class="pitch-spot-center"></div>
+              <div class="pitch-box-top"></div>
+              <div class="pitch-goal-top"></div>
+              <div class="pitch-box-bottom"></div>
+              <div class="pitch-goal-bottom"></div>
+              <div id="admin-pitch-players"></div>
+            </div>
+
+            <!-- СКАМЕЙКА ЗАПАСНЫХ ДЛЯ ВЫБРАННОЙ КОМАНДЫ -->
+            <div id="group-bench" style="margin-top:14px;">
+              <label class="sofa-section-accent" id="admin-bench-label">🔄 Скамейка запасных (Команда 1)</label>
+              <div class="sofa-two-inputs" style="margin-top:6px;">
+                <div>
+                  <label class="sofa-field-label">Игрок из состава</label>
+                  <select id="bench-player-select"></select>
+                </div>
+                <div>
+                  <label class="sofa-field-label">Или имя вручную</label>
+                  <input type="text" id="bench-custom-name" placeholder="Имя игрока">
+                </div>
+              </div>
+              <div class="sofa-two-inputs">
+                <div>
+                  <label class="sofa-field-label">Игровой номер (необязательно)</label>
+                  <input type="text" id="bench-custom-num" placeholder="например, 15">
+                </div>
+                <div style="display:flex; align-items:flex-end;">
+                  <button type="button" class="form-btn sofa-btn-secondary" onclick="addBenchPlayerToAdmin()">+ Добавить в запас</button>
+                </div>
+              </div>
+              <div id="admin-bench-list" style="margin-top:6px;"></div>
+            </div>
+          </div>
+
+          <!-- ТРАВМЫ И ПРОПУСКАЮЩИЕ -->
+          <div id="group-absences" style="margin-top:14px;">
+            <label class="sofa-section-danger">🩹 Пропускающие матч / Травмы</label>
+
+            <div class="sofa-two-inputs">
+              <div>
+                <label class="sofa-field-label">Игрок из состава</label>
+                <select id="absence-player-select"></select>
+              </div>
+              <div>
+                <label class="sofa-field-label">Или имя вручную</label>
+                <input type="text" id="absence-custom-name" placeholder="Имя игрока">
+              </div>
+            </div>
+
+            <div class="sofa-two-inputs">
+              <div>
+                <label class="sofa-field-label">Статус</label>
+                <select id="absence-type-select">
+                  <option value="Травмирован">Травмирован 🩹</option>
+                  <option value="Пропускающий">Пропускающий 🚫</option>
+                </select>
+              </div>
+              <div>
+                <label class="sofa-field-label">Причина</label>
+                <input type="text" id="absence-reason-input" placeholder="Травма / Отсутствие">
+              </div>
+            </div>
+
+            <button type="button" class="form-btn sofa-btn-secondary" onclick="addAbsenceToAdminList()">+ Добавить в список отсутствующих</button>
+
+            <div id="admin-absences-list" style="margin-top:10px;"></div>
+          </div>
+
+          <button class="form-btn" id="save-btn" onclick="saveMatch()" style="margin-top:16px;">Сохранить матч</button>
+          <button class="cancel-btn" id="cancel-btn" style="display:none;" onclick="cancelEdit()">Отмена редактирования</button>
+        </div>
+      </div>
+
+      <!-- 2. УПРАВЛЕНИЕ ОБЩИМ СОСТАВОМ -->
+      <div class="card" id="card-squad-admin">
+        <div class="card-accordion-header" onclick="toggleAccordion('card-squad-admin')">
+          <h4 id="squad-form-title">👤 Игроки в общем составе</h4>
+          <div class="accordion-icon">▼</div>
+        </div>
+
+        <div class="card-body">
+          <div class="sofa-two-inputs">
+            <div>
+              <label class="sofa-field-label">Имя и Фамилия</label>
+              <input type="text" id="player-name-input" placeholder="Имя и Фамилия">
+            </div>
+            <div>
+              <label class="sofa-field-label">Игровой номер</label>
+              <input type="text" id="player-number-input" placeholder="например, 10">
+            </div>
+          </div>
+
+          <div class="sofa-two-inputs">
+            <div>
+              <label class="sofa-field-label">Дата рождения</label>
+              <input type="date" id="player-dob-input">
+            </div>
+            <div>
+              <label class="sofa-field-label">Основная позиция</label>
+              <select id="player-pos-input" onchange="onPrimaryPosChange()">
+                <option value="CF">Центр-Форвард (CF)</option>
+                <option value="LW">Левый вингер (LW)</option>
+                <option value="RW">Правый вингер (RW)</option>
+                <option value="CM">Центральный полузащитник (CM)</option>
+                <option value="CDM">Опорный полузащитник (CDM)</option>
+                <option value="CAM">Атакующий полузащитник (CAM)</option>
+                <option value="LM">Левый полузащитник (LM)</option>
+                <option value="RM">Правый полузащитник (RM)</option>
+                <option value="CB">Центральный защитник (CB)</option>
+                <option value="LB">Левый защитник (LB)</option>
+                <option value="RB">Правый защитник (RB)</option>
+                <option value="GK">Вратарь (GK)</option>
+              </select>
+            </div>
+          </div>
+
+          <label class="sofa-field-label">Дополнительные позиции</label>
+          <div class="pos-pills-grid" id="secondary-pos-pills"></div>
+
+          <label class="sofa-field-label">Статус игрока</label>
+          <input type="text" id="player-status-input" placeholder="Оставьте пустым или укажите статус (например, Травмирован)">
+
+          <label class="sofa-field-label">Фото игрока</label>
+          <input type="file" id="player-photo-file-input" accept="image/*" style="padding: 8px;">
+          <input type="text" id="player-photo-input" placeholder="Или укажите прямую ссылку на фото (URL)">
+
+          <button class="form-btn" id="save-squad-btn" onclick="saveSquadPlayer()">Добавить игрока в состав</button>
+          <button class="cancel-btn" id="cancel-squad-btn" style="display:none;" onclick="cancelSquadEdit()">Отмена редактирования</button>
+
+          <div id="admin-squad-list"></div>
+        </div>
+      </div>
+
+      <!-- 3. СПИСОК ВСЕХ МАТЧЕЙ -->
+      <div class="card" id="card-matches-admin">
+        <div class="card-accordion-header" onclick="toggleAccordion('card-matches-admin')">
+          <h4>📋 Все сохраненные матчи</h4>
+          <div class="accordion-icon">▼</div>
+        </div>
+
+        <div class="card-body">
+          <div id="admin-matches-list">Загрузка...</div>
+        </div>
+      </div>
+
+      <!-- 4. УПРАВЛЕНИЕ НАГРАДАМИ ИГРОКОВ -->
+      <div class="card" id="card-trophies-admin">
+        <div class="card-accordion-header" onclick="toggleAccordion('card-trophies-admin')">
+          <h4>🏆 Награды игроков</h4>
+          <div class="accordion-icon">▼</div>
+        </div>
+
+        <div class="card-body">
+          <label class="sofa-field-label">Игрок</label>
+          <select id="admin-trophy-player" onchange="onAdminTrophyPlayerChange()"></select>
+
+          <div class="sofa-two-inputs">
+            <div>
+              <label class="sofa-field-label">Название награды</label>
+              <input type="text" id="admin-trophy-title" placeholder="например, Лучший бомбардир">
+            </div>
+            <div>
+              <label class="sofa-field-label">Сезон / Дата</label>
+              <input type="text" id="admin-trophy-season" placeholder="например, 2026">
+            </div>
+          </div>
+
+          <div class="sofa-two-inputs">
+            <div>
+              <label class="sofa-field-label">Иконка</label>
+              <select id="admin-trophy-icon" onchange="onAwardIconChange('admin')">
+                <option value="🏆">🏆 Кубок</option>
+                <option value="🌟">🌟 Лучший средний рейтинг</option>
+                <option value="⚽">⚽ Золотая бутса</option>
+                <option value="👟">👟 Лучший ассистент</option>
+                <option value="🧤">🧤 Золотая перчатка</option>
+                <option value="🛡️">🛡️ Лучший защитник</option>
+                <option value="🏟️">🏟️ Наибольшее количество проведенных матчей</option>
+                <option value="⭐">⭐ MVP / Лучший игрок</option>
+                <option value="🏅">🏅 Медаль / Награда</option>
+              </select>
+            </div>
+            <div>
+              <label class="sofa-field-label">Количество</label>
+              <input type="number" id="admin-trophy-count" value="1" min="1">
+            </div>
+          </div>
+
+          <label class="sofa-field-label">За что получена / описание (необязательно)</label>
+          <textarea id="admin-trophy-desc" rows="2" placeholder="например, Забил 58 голов в сезоне 2026 и стал лучшим бомбардиром"></textarea>
+
+          <label class="sofa-field-label">Картинка награды (необязательно)</label>
+          <input type="file" id="admin-trophy-image-file" accept="image/*" style="padding: 8px;">
+
+          <button type="button" class="form-btn" id="admin-trophy-save-btn" onclick="addTrophyFromAdmin()">Добавить награду игроку</button>
+          <button type="button" class="cancel-btn" id="admin-trophy-cancel-btn" style="display:none;" onclick="cancelAdminTrophyEdit()">Отмена редактирования</button>
+
+          <div id="admin-trophies-list" style="margin-top: 12px;"></div>
+        </div>
+      </div>
+
+      <!-- 5. УПРАВЛЕНИЕ СЕЗОНАМИ -->
+      <div class="card" id="card-seasons-admin">
+        <div class="card-accordion-header" onclick="toggleAccordion('card-seasons-admin')">
+          <h4>📅 Управление сезонами</h4>
+          <div class="accordion-icon">▼</div>
+        </div>
+
+        <div class="card-body">
+          <div id="admin-active-season-banner" class="season-status-banner"></div>
+
+          <label class="sofa-field-label">Открыть новый сезон</label>
+          <div class="sofa-two-inputs">
+            <input type="text" id="admin-new-season-name" placeholder="например, 2027 или Зима 26/27">
+            <button type="button" class="form-btn" style="margin-top:5px;" onclick="createAndOpenNewSeason()">➕ Открыть сезон</button>
+          </div>
+
+          <div id="admin-seasons-list" style="margin-top:10px;"></div>
+        </div>
+      </div>
+
+    </div>
+  </main>
+
+  <!-- МОДАЛЬНОЕ ОКНО ДЕТАЛЕЙ МАТЧА -->
+  <div id="match-details-modal" class="match-modal" onclick="if(event.target===this) closeMatchModal()">
+    <div class="sofa-modal-dialog">
+      <div class="modal-top-bar">
+        <button class="back-btn" onclick="closeMatchModal()" aria-label="Назад">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
+        </button>
+        <div class="modal-bar-center">
+          <span class="modal-bar-league">Дворовая Лига • 5×5</span>
+          <span class="modal-bar-sub" id="m-status-top">Матч-центр</span>
+        </div>
+        <button class="modal-close-x" onclick="closeMatchModal()" aria-label="Закрыть">✕</button>
+      </div>
+
+      <!-- ТАБЛО МАТЧА SOFASCORE -->
+      <div class="hero-scoreboard">
+        <div class="hero-date" id="m-date">Завершен</div>
+        <div class="hero-teams">
+          <div class="hero-team">
+            <div class="hero-team-name" id="m-team1">Команда 1</div>
+          </div>
+          <div class="hero-score-wrap">
+            <div class="hero-score-box" id="m-score">0 - 0</div>
+            <div class="hero-status-pill" id="m-status-pill">ЗАВЕРШЕН</div>
+          </div>
+          <div class="hero-team">
+            <div class="hero-team-name" id="m-team2">Команда 2</div>
+          </div>
+        </div>
+
+        <!-- БЛОК ГОЛОВ ПОД СЧЕТОМ -->
+        <div class="hero-goals-summary-row" id="m-hero-goals-summary">
+          <div class="hero-goals-col left" id="m-hero-goals1"></div>
+          <div class="hero-goals-ball-icon">⚽</div>
+          <div class="hero-goals-col right" id="m-hero-goals2"></div>
+        </div>
+      </div>
+
+      <div class="modal-nav-tabs">
+        <button class="modal-tab-btn active" onclick="switchMatchSubTab('overview', this)">Обзор</button>
+        <button class="modal-tab-btn" onclick="switchMatchSubTab('lineups', this)">Составы и оценки</button>
+      </div>
+
+      <div class="sofa-modal-body">
+        <div id="subtab-overview">
+          <div class="card sofa-potm-card" id="m-potm-card">
+            <div class="sofa-card-title-row">
+              <span class="sofa-card-label">⭐ Игрок матча (MVP)</span>
+              <span class="sofa-potm-tag">TopBin MVP</span>
+            </div>
+            <div id="m-mvp-container" class="sofa-mvp-box">
+              <div id="m-mvp-name" class="sofa-mvp-name">Не указан</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="sofa-card-title-row">
+              <span class="sofa-card-label">⚽ События и голы</span>
+            </div>
+            <div id="m-timeline-container" class="timeline-container"></div>
+          </div>
+        </div>
+
+        <div id="subtab-lineups" style="display:none;">
+          <div class="team-toggle-group" id="viewer-team-toggle-group">
+            <button id="toggle-team1-btn" class="team-toggle-btn active" onclick="selectLineupTeam(1)">
+              <span id="btn-t1-name">Команда 1</span>
+            </button>
+            <button id="toggle-team2-btn" class="team-toggle-btn" onclick="selectLineupTeam(2)">
+              <span id="btn-t2-name">Команда 2</span>
+            </button>
+          </div>
+
+          <!-- СПИСОК ЗАЯВКИ -->
+          <div id="viewer-roster" style="display:none;" class="card"></div>
+
+          <!-- СХЕМА ПОЛЯ SOFASCORE -->
+          <div class="pitch-wrapper" id="viewer-pitch-wrap">
+            <div class="pitch-legend-bar">
+              <span id="viewer-pitch-phase-label">Стартовая расстановка</span>
+              <div style="display:flex; align-items:center; gap:8px;">
+                <div class="pitch-phase-dropdown-wrap" id="viewer-phase-dropdown-wrap" style="display:none;">
+                  <button type="button" id="viewer-alt-formation-btn" class="pitch-alt-toggle-btn" onclick="toggleViewerPhaseMenu(event)">🔄 Смена расстановки ▾</button>
+                  <div id="viewer-phase-menu" class="pitch-phase-menu"></div>
+                </div>
+                <span class="pitch-rating-hint">Рейтинг TopBin</span>
+              </div>
+            </div>
+            <div class="pitch-container" id="viewer-pitch">
+              <div class="pitch-stripes"></div>
+              <div class="pitch-outer-lines"></div>
+              <div class="pitch-line-center"></div>
+              <div class="pitch-circle-center"></div>
+              <div class="pitch-spot-center"></div>
+              <div class="pitch-box-top"></div>
+              <div class="pitch-goal-top"></div>
+              <div class="pitch-box-bottom"></div>
+              <div class="pitch-goal-bottom"></div>
+              <div id="viewer-pitch-players"></div>
+            </div>
+          </div>
+
+          <div class="card" id="viewer-bench-card">
+            <div class="sofa-card-title-row">
+              <span class="sofa-card-label">🔄 Скамейка запасных</span>
+            </div>
+            <div id="subs-list" class="sofa-subs-wrap"></div>
+          </div>
+
+          <div class="card" id="viewer-absences-card">
+            <div class="sofa-card-title-row">
+              <span class="sofa-card-label">🩹 Пропускающие матч / Травмы</span>
+            </div>
+            <div id="absences-list"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОДАЛЬНОЕ ОКНО ПРОФИЛЯ ИГРОКА -->
+  <div id="player-profile-modal" class="match-modal" onclick="if(event.target===this) closePlayerProfile()">
+    <div class="sofa-modal-dialog">
+      <div class="pp-header">
+        <div class="pp-top-nav">
+          <button class="back-btn" onclick="closePlayerProfile()" aria-label="Назад">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
+          </button>
+          <span class="modal-bar-league">Профиль игрока</span>
+          <div class="pp-top-actions">
+            <span class="pp-edit-icon" id="pp-edit-btn" onclick="openPlayerEditModal()" title="Редактировать">✏️</span>
+            <button type="button" class="pp-star-pill" onclick="toggleStar(document.getElementById('pp-star-btn'))">
+              <span class="pp-star" id="pp-star-btn">☆</span>
+              <span class="pp-star-label" id="pp-star-text">Подписаться</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="pp-profile-row">
+          <div class="pp-profile-left">
+            <div class="pp-avatar-lg" id="pp-avatar">⚽</div>
+            <div class="pp-identity-info">
+              <div class="pp-player-name" id="pp-name">Имя Игрока</div>
+              <div class="pp-team-sub">
+                <span id="pp-team-name">ФК Яйц</span>
+                <span class="dot-sep">•</span>
+                <span id="pp-header-pos" class="pp-pos-chip">FW</span>
+              </div>
+            </div>
+          </div>
+          <div class="pp-rating-highlight" id="pp-rating-box" style="display:none;">
+            <div class="pp-rating-lbl">РЕЙТИНГ</div>
+            <div class="pp-rating-badge" id="pp-avg-rating">7.0</div>
+          </div>
+        </div>
+
+        <div class="top-nav-tabs">
+          <button class="top-tab-btn active" onclick="switchProfileTab('details', this)">Детали</button>
+          <button class="top-tab-btn" onclick="switchProfileTab('matches', this)">Матчи</button>
+          <button class="top-tab-btn" onclick="switchProfileTab('career', this)">Карьера</button>
+          <button class="top-tab-btn" onclick="switchProfileTab('trophies', this)">Награды</button>
+          <button class="top-tab-btn" onclick="switchProfileTab('media', this)">Медиа</button>
+        </div>
+      </div>
+
+      <div class="sofa-modal-body">
+        <div id="pp-tab-details" class="pp-tab-content active">
+          <div class="pp-club-banner">
+            <div class="pp-club-meta">
+              <div class="pp-club-title" id="pp-club-title">ФК Яйц</div>
+              <div class="pp-club-contract" id="pp-club-contract">Бессрочный контракт</div>
+            </div>
+            <div class="pp-jersey-big" id="pp-jersey-banner">#10</div>
+          </div>
+
+          <div class="pp-stats-grid">
+            <div class="pp-stat-cell">
+              <div class="pp-stat-label">НАЦИОНАЛЬНОСТЬ</div>
+              <div class="pp-stat-value" id="pp-nationality">🇷🇺 RUS</div>
+            </div>
+            <div class="pp-stat-cell">
+              <div class="pp-stat-label">ВОЗРАСТ</div>
+              <div class="pp-stat-value" id="pp-age">Н/У</div>
+            </div>
+            <div class="pp-stat-cell">
+              <div class="pp-stat-label">РОСТ</div>
+              <div class="pp-stat-value" id="pp-height">180 cm</div>
+            </div>
+            <div class="pp-stat-cell">
+              <div class="pp-stat-label">РАБОЧАЯ НОГА</div>
+              <div class="pp-stat-value" id="pp-foot">Правая</div>
+            </div>
+            <div class="pp-stat-cell">
+              <div class="pp-stat-label">ПОЗИЦИИ</div>
+              <div class="pp-stat-value" id="pp-position">FW</div>
+            </div>
+            <div class="pp-stat-cell">
+              <div class="pp-stat-label">НОМЕР</div>
+              <div class="pp-stat-value" id="pp-number">10</div>
+            </div>
+          </div>
+
+          <div id="pp-season-summary-box" style="margin-top:12px;"></div>
+        </div>
+
+        <div id="pp-tab-matches" class="pp-tab-content">
+          <div id="player-matches-list"></div>
+        </div>
+
+        <div id="pp-tab-career" class="pp-tab-content">
+          <div class="card" style="padding: 12px 14px;">
+            <table class="career-table">
+              <thead>
+                <tr>
+                  <th class="left-align">Сезон</th>
+                  <th class="left-align">Команда</th>
+                  <th title="Сыграно матчей">И</th>
+                  <th title="Голы">Г</th>
+                  <th title="Голевые передачи">П</th>
+                  <th title="Сейвы">СВ</th>
+                  <th title="Средний рейтинг">РЕЙТ</th>
+                </tr>
+              </thead>
+              <tbody id="pp-career-body"></tbody>
+            </table>
+          </div>
+
+          <button id="pp-edit-career-btn" class="form-btn" style="margin-top:14px; display:none;" onclick="openCareerEditModal()">Добавить / Редактировать сезон</button>
+        </div>
+
+        <div id="pp-tab-trophies" class="pp-tab-content">
+          <div id="pp-trophy-admin-form" class="media-admin-panel" style="display: none;">
+            <div class="news-admin-title">➕ Добавить награду игроку</div>
+            <div class="sofa-two-inputs">
+              <div>
+                <label class="sofa-field-label">Название награды</label>
+                <input type="text" id="pp-trophy-title" placeholder="например, MVP месяца">
+              </div>
+              <div>
+                <label class="sofa-field-label">Сезон / Дата</label>
+                <input type="text" id="pp-trophy-season" placeholder="2026">
+              </div>
+            </div>
+            <div class="sofa-two-inputs">
+              <div>
+                <label class="sofa-field-label">Иконка</label>
+                <select id="pp-trophy-icon" onchange="onAwardIconChange('pp')">
+                  <option value="🏆">🏆 Кубок</option>
+                  <option value="🌟">🌟 Лучший средний рейтинг</option>
+                  <option value="⚽">⚽ Золотая бутса</option>
+                  <option value="👟">👟 Лучший ассистент</option>
+                  <option value="🧤">🧤 Золотая перчатка</option>
+                <option value="🛡️">🛡️ Лучший защитник</option>
+                  <option value="🏟️">🏟️ Наибольшее количество проведенных матчей</option>
+                  <option value="⭐">⭐ MVP / Лучший игрок</option>
+                  <option value="🏅">🏅 Медаль / Награда</option>
+                </select>
+              </div>
+              <div>
+                <label class="sofa-field-label">Количество</label>
+                <input type="number" id="pp-trophy-count" value="1" min="1">
+              </div>
+            </div>
+            <label class="sofa-field-label">За что получена / описание (необязательно)</label>
+            <textarea id="pp-trophy-desc" rows="2" placeholder="например, Признан лучшим игроком месяца по среднему рейтингу"></textarea>
+
+            <label class="sofa-field-label">Картинка награды (необязательно)</label>
+            <input type="file" id="pp-trophy-image-file" accept="image/*" style="padding: 8px;">
+            <button type="button" class="form-btn" id="pp-trophy-save-btn" onclick="addTrophyFromProfile()">Добавить награду</button>
+            <button type="button" class="cancel-btn" id="pp-trophy-cancel-btn" style="display:none; margin-bottom:0;" onclick="cancelProfileTrophyEdit()">Отмена редактирования</button>
+          </div>
+          <div id="pp-trophies-list"></div>
+        </div>
+
+        <div id="pp-tab-media" class="pp-tab-content">
+          <div id="media-admin-form" class="media-admin-panel" style="display: none;">
+            <div class="news-admin-title">➕ Добавить медиа игрока</div>
+
+            <label class="media-file-label">
+              📁 Выбрать фото или видео из медиатеки
+              <input type="file" id="media-file-input" accept="image/*,video/*" style="display:none;" onchange="handleFileSelect(event)">
+            </label>
+            <div id="media-file-name" class="file-name-hint">Файл не выбран</div>
+
+            <textarea id="media-caption-input" rows="3" placeholder="Введите подпись..."></textarea>
+
+            <button id="media-save-btn" onclick="saveMediaPost()" class="form-btn" style="margin-top: 4px;">Опубликовать</button>
+          </div>
+
+          <div id="media-feed"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОДАЛЬНОЕ ОКНО РЕДАКТИРОВАНИЯ ПРОФИЛЯ -->
+  <div id="player-details-edit-modal" class="match-modal" onclick="if(event.target===this) closePlayerEditModal()">
+    <div class="sofa-modal-dialog">
+      <div class="modal-top-bar">
+        <button class="back-btn" onclick="closePlayerEditModal()">←</button>
+        <span class="modal-bar-league">Редактирование профиля</span>
+        <button class="modal-close-x" onclick="closePlayerEditModal()">✕</button>
+      </div>
+      <div class="sofa-modal-body">
+        <div class="card">
+          <input type="hidden" id="edit-profile-id">
+          <label class="sofa-field-label">Игровой номер</label>
+          <input type="text" id="edit-profile-number" placeholder="например, 10">
+
+          <label class="sofa-field-label">Дата рождения</label>
+          <input type="date" id="edit-profile-dob">
+
+          <label class="sofa-field-label">Фото игрока (файл)</label>
+          <input type="file" id="edit-profile-photo-file" accept="image/*" style="padding: 6px;">
+          <label class="sofa-field-label">Или ссылка на фото (URL)</label>
+          <input type="text" id="edit-profile-photo" placeholder="https://example.com/photo.jpg">
+
+          <label class="sofa-field-label">Национальность</label>
+          <input type="text" id="edit-profile-nat" placeholder="🇷🇺 RUS">
+
+          <label class="sofa-field-label">Рост</label>
+          <input type="text" id="edit-profile-height" placeholder="180 cm">
+
+          <label class="sofa-field-label">Рабочая нога</label>
+          <input type="text" id="edit-profile-foot" placeholder="Правая / Левая / Обе">
+
+          <button class="form-btn" onclick="savePlayerProfileDetails()">Сохранить изменения</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОДАЛЬНОЕ ОКНО УПРАВЛЕНИЯ СЕЗОНОМ -->
+  <div id="career-edit-modal" class="match-modal" onclick="if(event.target===this) closeCareerEditModal()">
+    <div class="sofa-modal-dialog">
+      <div class="modal-top-bar">
+        <button class="back-btn" onclick="closeCareerEditModal()">←</button>
+        <span class="modal-bar-league">Управление сезоном</span>
+        <button class="modal-close-x" onclick="closeCareerEditModal()">✕</button>
+      </div>
+      <div class="sofa-modal-body">
+        <div class="card">
+          <label class="sofa-field-label">Сезон (название, например, 2026)</label>
+          <input type="text" id="edit-career-season" placeholder="2026">
+
+          <div class="sofa-two-inputs">
+            <div>
+              <label class="sofa-field-label">Игры (MP)</label>
+              <input type="number" id="edit-career-mp">
+            </div>
+            <div>
+              <label class="sofa-field-label">Голы (GLS)</label>
+              <input type="number" id="edit-career-gls">
+            </div>
+          </div>
+
+          <div class="sofa-two-inputs">
+            <div>
+              <label class="sofa-field-label">Ассисты (AST)</label>
+              <input type="number" id="edit-career-ast">
+            </div>
+            <div>
+              <label class="sofa-field-label">Сейвы (SV)</label>
+              <input type="number" id="edit-career-saves">
+            </div>
+          </div>
+
+          <label class="sofa-field-label">Рейтинг TopBin (ASR)</label>
+          <input type="text" id="edit-career-asr" placeholder="например, 7.85">
+
+          <button class="form-btn" onclick="saveCareerStats()">Сохранить сезон</button>
+          <button class="delete-btn" style="width:100%; margin-top:6px; padding:11px;" onclick="deleteCareerSeason()">Удалить этот сезон</button>
+          <button class="cancel-btn" style="margin-top:6px;" onclick="resetCareerStats()">Сбросить статистику</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОДАЛЬНОЕ ОКНО ВЫБОРА ИГРОКА ДЛЯ ПОЗИЦИИ НА ПОЛЕ -->
+  <div id="admin-player-select-modal" class="match-modal" onclick="if(event.target===this) closeAdminPlayerSelectModal()">
+    <div class="sofa-modal-dialog">
+      <div class="modal-top-bar">
+        <button class="back-btn" onclick="closeAdminPlayerSelectModal()">←</button>
+        <span class="modal-bar-league">Выбор игрока на позицию</span>
+        <button class="modal-close-x" onclick="closeAdminPlayerSelectModal()">✕</button>
+      </div>
+      <div class="sofa-modal-body">
+        <div class="sofa-hint-note" style="margin-bottom:12px;">Выберите игрока из общего состава для установки на выбранную позицию:</div>
+        <div id="admin-player-select-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОДАЛЬНОЕ ОКНО РАСЧЕТА РЕЙТИНГА И ДЕЙСТВИЙ ИГРОКА -->
+  <div id="admin-player-stats-modal" class="match-modal" onclick="if(event.target===this) closeAdminPlayerStatsModal()">
+    <div class="sofa-modal-dialog">
+      <div class="modal-top-bar">
+        <button class="back-btn" onclick="closeAdminPlayerStatsModal()">←</button>
+        <span class="modal-bar-league" id="stat-modal-title">Действия игрока и рейтинг</span>
+        <button class="modal-close-x" onclick="closeAdminPlayerStatsModal()">✕</button>
+      </div>
+      <div class="sofa-modal-body">
+        <div class="card">
+          <div style="text-align:center; margin-bottom:16px;">
+            <div class="sofa-field-label" style="text-align:center;">РАСЧЕТНЫЙ РЕЙТИНГ TOPBIN</div>
+            <div id="stat-rating-preview" class="stat-rating-big-pill">6.0</div>
+          </div>
+
+          <div class="sofa-two-inputs">
+            <div>
+              <label class="sofa-field-label">⚽ Гол (+0.5)</label>
+              <input type="number" id="stat-goals" value="0" min="0" oninput="liveUpdateStatRating()">
+            </div>
+            <div>
+              <label class="sofa-field-label">🅰️ Ассист (+0.3)</label>
+              <input type="number" id="stat-assists" value="0" min="0" oninput="liveUpdateStatRating()">
+            </div>
+            <div>
+              <label class="sofa-field-label">🧤 Сейв вратаря (+0.3)</label>
+              <input type="number" id="stat-saves" value="0" min="0" oninput="liveUpdateStatRating()">
+            </div>
+            <div>
+              <label class="sofa-field-label">🛡️ Сейв полевого (+0.2)</label>
+              <input type="number" id="stat-defsaves" value="0" min="0" oninput="liveUpdateStatRating()">
+            </div>
+            <div>
+              <label class="sofa-field-label">❌ Промах с момента (-0.3)</label>
+              <input type="number" id="stat-misses" value="0" min="0" oninput="liveUpdateStatRating()">
+            </div>
+            <div>
+              <label class="sofa-field-label">⚠️ Привоз (-0.5)</label>
+              <input type="number" id="stat-bringing" value="0" min="0" oninput="liveUpdateStatRating()">
+            </div>
+            <div>
+              <label class="sofa-field-label">🟨 Фол (штрафной) (-0.2)</label>
+              <input type="number" id="stat-fk-fouls" value="0" min="0" oninput="liveUpdateStatRating()">
+            </div>
+            <div>
+              <label class="sofa-field-label">🟥 Фол (пенальти) (-0.4)</label>
+              <input type="number" id="stat-pen-fouls" value="0" min="0" oninput="liveUpdateStatRating()">
+            </div>
+          </div>
+          <div>
+            <label class="sofa-field-label">🥅 Пропущенный гол (-0.4)</label>
+            <input type="number" id="stat-conceded" value="0" min="0" oninput="liveUpdateStatRating()">
+          </div>
+
+          <button class="form-btn" style="margin-top:14px;" onclick="calculateAndSavePlayerRating()">Применить рейтинг</button>
+          <button class="cancel-btn" style="margin-top:6px;" onclick="openPlayerSelectFromStatsModal()">🔄 Сменить игрока на этой позиции</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОДАЛЬНОЕ ОКНО РАЗБОРА РЕЙТИНГА ИГРОКА В МАТЧЕ (SOFASCORE RATING BREAKDOWN) -->
+  <div id="match-player-stats-modal" class="match-modal" onclick="if(event.target===this) closeMatchPlayerBreakdownModal()">
+    <div class="sofa-modal-dialog mp-breakdown-dialog">
+      <div class="mp-sheet-handle"><span></span></div>
+      <div id="mp-breakdown-content" class="mp-breakdown-content"></div>
+      <div id="mp-switcher-bar" class="mp-switcher-bar"></div>
+    </div>
+  </div>
+
+  <!-- МОДАЛЬНОЕ ОКНО ИНФОРМАЦИИ О НАГРАДЕ -->
+  <div id="award-details-modal" class="match-modal" onclick="if(event.target===this) closeAwardDetailsModal()">
+    <div class="sofa-modal-dialog" style="max-width: 480px;">
+      <div class="modal-top-bar">
+        <button class="back-btn" onclick="closeAwardDetailsModal()" aria-label="Назад">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
+        </button>
+        <span class="modal-bar-league">Информация о награде</span>
+        <button class="modal-close-x" onclick="closeAwardDetailsModal()" aria-label="Закрыть">✕</button>
+      </div>
+      <div class="sofa-modal-body" id="award-details-body"></div>
+    </div>
+  </div>
+
+  <!-- МОДАЛЬНОЕ ОКНО ПОЛНОГО РЕЙТИНГА КАТЕГОРИИ -->
+  <div id="top-category-modal" class="match-modal" onclick="if(event.target===this) closeTopCategoryModal()">
+    <div class="sofa-modal-dialog">
+      <div class="modal-top-bar">
+        <button class="back-btn" onclick="closeTopCategoryModal()" aria-label="Назад">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
+        </button>
+        <div class="modal-bar-center">
+          <span class="modal-bar-league" id="top-cat-modal-title">Лучшие игроки</span>
+          <span class="modal-bar-sub" id="top-cat-modal-sub">Все игроки с 1+ матчем</span>
+        </div>
+        <button class="modal-close-x" onclick="closeTopCategoryModal()" aria-label="Закрыть">✕</button>
+      </div>
+      <div class="sofa-modal-body">
+        <div class="card" style="padding: 10px 14px;" id="top-cat-modal-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- НИЖНЯЯ ПАНЕЛЬ НАВИГАЦИИ -->
+  <nav class="bottom-nav" id="bottom-nav">
+    <div class="bottom-nav-inner">
+      <button type="button" class="nav-item active" onclick="closeAllModals(); switchMainTab('details', this)">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M8.5 10.5 12 14l3.5-3.5"/></svg>
+        <span>Команда</span>
+      </button>
+      <button type="button" class="nav-item" onclick="closeAllModals(); handleSubscriptionsTabClick(this)">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+        <span>Избранное</span>
+      </button>
+      <button type="button" class="nav-item" onclick="closeAllModals(); switchMainTab('news', this)">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"/><path d="M18 14h-8"/><path d="M15 18h-5"/><path d="M10 6h8v4h-8V6Z"/></svg>
+        <span>Новости</span>
+      </button>
+      <button type="button" id="admin-nav-btn" class="nav-item" onclick="closeAllModals(); switchMainTab('admin', this)" style="display:none;">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>Админка</span>
+      </button>
+    </div>
+  </nav>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="/script.js"></script>
+  <script async src="https://telegram.org/js/telegram-web-app.js"></script>
+</body>
+</html>
