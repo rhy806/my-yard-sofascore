@@ -5492,7 +5492,7 @@ window.renderNewsFeed = function() {
     `;
   }).join('');
   if (typeof loadPostSocialForType === 'function') {
-    loadPostSocialForType('news', data.map(p => String(p.id)));
+    loadPostSocialForType('news', posts.map(p => String(p.id)));
   }
 };
 
@@ -7284,6 +7284,9 @@ function goToTelegramLoginFromSocial() {
 async function loadPostSocialForType(targetType, ids) {
   if (!Array.isArray(ids) || ids.length === 0) return;
   const cleanIds = ids.map(String);
+
+  // Мгновенно рисуем панель реакций и комментариев (из кэша или пустую) до ответа сети
+  cleanIds.forEach(id => renderPostSocialSlot(targetType, id));
 
   try {
     const [reactRes, commRes] = await Promise.all([
