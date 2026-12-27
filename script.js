@@ -6065,7 +6065,8 @@ window.addEventListener('DOMContentLoaded', () => {
   loadAndMaybeShowPopupNews();
   loadTgBotUsername();
   loadUserRoles();
-  registerCurrentTelegramUserOnLoad();
+  const justAuthedViaRedirect = handleTelegramRedirectAuthOnLoad();
+  if (!justAuthedViaRedirect) registerCurrentTelegramUserOnLoad();
   loadAllRegisteredAccounts();
 });
 
@@ -7273,6 +7274,31 @@ function getCurrentTelegramUser() {
   return null;
 }
 
+
+function handleTelegramRedirectAuthOnLoad() {
+  if (urlParams.get('tg_auth') !== '1') return false;
+  const id = urlParams.get('id');
+  const hash = urlParams.get('hash');
+  if (!id || !hash) return false;
+
+  const user = {
+    id: Number(id),
+    first_name: urlParams.get('first_name') || '',
+    last_name: urlParams.get('last_name') || '',
+    username: urlParams.get('username') || '',
+    photo_url: urlParams.get('photo_url') || '',
+    auth_date: Number(urlParams.get('auth_date') || Math.floor(Date.now() / 1000))
+  };
+
+  window.onTelegramAuth(user);
+
+  if (window.history && window.history.replaceState) {
+    window.history.replaceState({}, '', '/');
+  }
+  switchMainTab('profile', document.getElementById('profile-nav-btn'));
+  return true;
+}
+
 window.onTelegramAuth = function(user) {
   if (!user || !user.id) return;
   const cleanUser = {
@@ -7377,7 +7403,7 @@ async function renderUserProfileTab() {
       <p class="user-tg-login-desc">Войдите через свой аккаунт Telegram, чтобы видеть профиль, статус и избранных игроков. В Telegram Mini App вход выполняется автоматически.</p>
       <div id="tg-login-widget-wrap" class="tg-login-widget-wrap"></div>
       ${tgBotUsername
-        ? `<a class="tg-open-bot-btn" href="https://t.me/${encodeURIComponent(tgBotUsername)}" target="_blank" rel="noopener">Открыть в Telegram (@${escapeAttr(tgBotUsername)})</a>`
+        ? `<a class="form-btn sofa-btn-secondary" style="display:inline-flex; width:auto; padding:9px 16px; text-decoration:none; margin-top:4px;" href="https://t.me/${encodeURIComponent(tgBotUsername.split('/')[0])}" target="_blank" rel="noopener">Открыть Mini App в Telegram</a>`
         : `<div style="font-size:12.5px; color:var(--hint); font-weight:600;">Чтобы включить кнопку входа на сайте, укажите имя бота в админке (или откройте портал через Telegram Mini App).</div>`
       }
     </div>
@@ -7390,10 +7416,12 @@ async function renderUserProfileTab() {
       const s = document.createElement('script');
       s.async = true;
       s.src = 'https://telegram.org/js/telegram-widget.js?22';
-      s.setAttribute('data-telegram-login', tgBotUsername);
+      const cleanBot = tgBotUsername.split('/')[0];
+      const authRedirectUrl = `${window.location.origin}/?tg_auth=1`;
+      s.setAttribute('data-telegram-login', cleanBot);
       s.setAttribute('data-size', 'large');
       s.setAttribute('data-radius', '12');
-      s.setAttribute('data-onauth', 'onTelegramAuth(user)');
+      s.setAttribute('data-auth-url', authRedirectUrl);
       s.setAttribute('data-request-access', 'write');
       widgetWrap.appendChild(s);
     }
