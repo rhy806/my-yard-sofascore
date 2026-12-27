@@ -7376,7 +7376,7 @@ async function renderUserProfileTab() {
         </div>
 
         <div style="margin-top:14px;">
-          <button type="button" class="form-btn sofa-btn-secondary" id="gen-web-code-btn" onclick="generateMiniAppWebLoginCode()">🔑 Получить код для входа на сайте (ПК)</button>
+          <button type="button" class="form-btn sofa-btn-secondary" id="gen-web-code-btn" onclick="generateMiniAppWebLoginCode()">🔑 Получить код для входа на сайте</button>
           <div id="miniapp-web-code-box"></div>
         </div>
 

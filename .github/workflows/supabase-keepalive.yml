@@ -1,0 +1,23 @@
+name: Supabase Keep-Alive
+
+on:
+  schedule:
+    # Пингует базу каждые 3 дня в 09:00 UTC, чтобы Supabase Free Tier не засыпал после 7 дней простоя
+    - cron: '0 9 */3 * *'
+  workflow_dispatch:
+
+jobs:
+  ping-supabase:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase REST API
+        run: |
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+            "https://ssriiiiuljdeftigdiyl.supabase.co/rest/v1/app_settings?select=key&limit=1" \
+            -H "apikey: sb_publishable_jWUTsulzCMEQV6O26zac-g_04tBxiy4" \
+            -H "Authorization: Bearer sb_publishable_jWUTsulzCMEQV6O26zac-g_04tBxiy4")
+          echo "Supabase ping HTTP status: $STATUS"
+          if [ "$STATUS" -ne 200 ]; then
+            echo "Ping failed with status $STATUS"
+            exit 1
+          fi
