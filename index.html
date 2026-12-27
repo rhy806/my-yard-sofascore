@@ -472,6 +472,7 @@
               <label class="sofa-field-label">Иконка</label>
               <select id="admin-trophy-icon" onchange="onAwardIconChange('admin')">
                 <option value="🏆">Кубок</option>
+                <option value="👑">Золотой мяч</option>
                 <option value="🌟">Лучший средний рейтинг</option>
                 <option value="⚽">Золотая бутса</option>
                 <option value="👟">Лучший ассистент</option>
@@ -899,6 +900,7 @@
                 <label class="sofa-field-label">Иконка</label>
                 <select id="pp-trophy-icon" onchange="onAwardIconChange('pp')">
                   <option value="🏆">Кубок</option>
+                  <option value="👑">Золотой мяч</option>
                   <option value="🌟">Лучший средний рейтинг</option>
                   <option value="⚽">Золотая бутса</option>
                   <option value="👟">Лучший ассистент</option>
@@ -919,6 +921,10 @@
 
             <label class="sofa-field-label">Картинка награды (необязательно)</label>
             <input type="file" id="pp-trophy-image-file" accept="image/*" style="padding: 8px;">
+            <label class="admin-remember-row" style="margin:8px 0 8px;">
+              <input type="checkbox" id="notify-tg-pp-trophy" checked>
+              <span>Уведомить подписчиков игрока в Telegram</span>
+            </label>
             <button type="button" class="form-btn" id="pp-trophy-save-btn" onclick="addTrophyFromProfile()">Добавить награду</button>
             <button type="button" class="cancel-btn" id="pp-trophy-cancel-btn" style="display:none; margin-bottom:0;" onclick="cancelProfileTrophyEdit()">Отмена редактирования</button>
           </div>

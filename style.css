@@ -2518,8 +2518,8 @@ body.modal-open {
 }
 
 .trophy-icon-box {
-  width: 44px;
-  height: 44px;
+  width: 48px;
+  height: 48px;
   border-radius: 10px;
   background: var(--card-inner);
   border: 1px solid var(--border-subtle);
@@ -2535,6 +2535,27 @@ body.modal-open {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.trophy-icon-box img.award-trophy-img {
+  object-fit: contain;
+  padding: 3px;
+}
+
+.award-admin-thumb {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+.award-inline-trophy-img {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  vertical-align: -3px;
+  display: inline-block;
 }
 
 .trophy-title {
@@ -2578,15 +2599,15 @@ body.modal-open {
 }
 
 .award-detail-icon {
-  width: 76px;
-  height: 76px;
-  border-radius: 16px;
+  width: 108px;
+  height: 108px;
+  border-radius: 18px;
   background: var(--card-inner);
   border: 1px solid var(--border-strong);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 38px;
+  font-size: 42px;
   overflow: hidden;
 }
 
@@ -2594,6 +2615,11 @@ body.modal-open {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.award-detail-icon img.award-trophy-img {
+  object-fit: contain;
+  padding: 6px;
 }
 
 .award-detail-title {
