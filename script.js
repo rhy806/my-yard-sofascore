@@ -86,6 +86,10 @@ function getTelegramUserId() {
   const webApp = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : tg;
   const unsafeId = webApp?.initDataUnsafe?.user?.id;
   if (unsafeId) return Number(unsafeId);
+  try {
+    const savedWebUser = JSON.parse(localStorage.getItem('topbin_tg_user') || 'null');
+    if (savedWebUser && savedWebUser.id) return Number(savedWebUser.id);
+  } catch (e) {}
 
   // Резервное извлечение user.id из initData или хэша tgWebAppData
   try {
@@ -121,6 +125,7 @@ function applyAdminUIVisibility() {
   if (deskAdminBtn) deskAdminBtn.style.display = isAdmin ? 'inline-flex' : 'none';
   const ppEditBtn = document.getElementById('pp-edit-btn');
   if (ppEditBtn) ppEditBtn.style.display = isAdmin ? 'inline-block' : 'none';
+  if (typeof updateLiquidNavPill === 'function') requestAnimationFrame(() => updateLiquidNavPill(true));
 }
 
 applyAdminUIVisibility();
@@ -189,6 +194,7 @@ function enableAdminSession(hash, remember) {
   if (typeof renderMatches === 'function' && allMatches.length) renderMatches();
   if (typeof renderSquad === 'function' && allSquad.length) renderSquad();
   if (typeof window.fetchNewsPosts === 'function') window.fetchNewsPosts();
+  if (typeof renderAdminPitch === 'function') renderAdminPitch();
 }
 
 function logoutAdmin() {
@@ -493,7 +499,9 @@ function renderAvatarInner(photoUrl, fallbackText) {
 }
 
 function setAppTheme(themeName) {
-  const valid = ['purple', 'green', 'blue', 'light'];
+  const valid = ['purple', 'mint', 'burgundy', 'gray', 'light'];
+  if (themeName === 'blue') themeName = 'gray';
+  if (themeName === 'green') themeName = 'mint';
   const chosen = valid.includes(themeName) ? themeName : 'purple';
   document.documentElement.setAttribute('data-theme', chosen);
   localStorage.setItem('topbin_theme', chosen);
@@ -513,7 +521,7 @@ function syncBodyModalLock() {
 }
 
 function closeAllModals() {
-  document.querySelectorAll('.match-modal.active').forEach(m => m.classList.remove('active'));
+  document.querySelectorAll('.match-modal.active').forEach(m => m.classList.remove('active', 'from-subscriptions'));
   syncBodyModalLock();
 }
 
@@ -976,9 +984,36 @@ function getRatingColor(rating) {
 function fileToDataUrl(fileInputId, callback) {
   const fileInput = document.getElementById(fileInputId);
   if (fileInput && fileInput.files && fileInput.files[0]) {
+    const file = fileInput.files[0];
     const reader = new FileReader();
-    reader.onload = function(e) { callback(e.target.result); };
-    reader.readAsDataURL(fileInput.files[0]);
+    reader.onload = function(e) {
+      const original = e.target.result;
+      if (!file.type || !file.type.startsWith('image/') || file.type === 'image/gif' || file.type === 'image/svg+xml') {
+        callback(original);
+        return;
+      }
+      // Сжимаем фото до 512px (JPEG), чтобы сайт не тормозил от многомегабайтных картинок
+      const img = new Image();
+      img.onload = function() {
+        try {
+          const MAX = 512;
+          const scale = Math.min(1, MAX / Math.max(img.width, img.height));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          callback(canvas.toDataURL('image/jpeg', 0.85));
+        } catch (err) {
+          callback(original);
+        }
+      };
+      img.onerror = function() { callback(original); };
+      img.src = original;
+    };
+    reader.readAsDataURL(file);
   } else {
     callback(null);
   }
@@ -1054,6 +1089,7 @@ function toggleStar(element) {
   }
   localStorage.setItem('starred_players', JSON.stringify(starredPlayers));
   renderSubscriptionsList();
+  if (typeof renderSquadView === 'function') renderSquadView(false);
 }
 
 function getDefaultLineup() {
@@ -1184,21 +1220,32 @@ function switchMainTab(tabId, btn) {
   } else if (tabId === 'news') {
     if (bottomBtns[2]) bottomBtns[2].classList.add('active');
     syncDesktopNav('news');
+  } else if (tabId === 'profile') {
+    document.getElementById('profile-nav-btn')?.classList.add('active');
+    syncDesktopNav('profile');
   } else if (tabId === 'admin') {
     document.getElementById('admin-nav-btn')?.classList.add('active');
     syncDesktopNav('admin');
   }
 
+  requestAnimationFrame(() => updateLiquidNavPill(false));
   if (tabId === 'top') renderTopPlayers();
   if (tabId === 'details') renderTeamStats();
   if (tabId === 'subscriptions') renderSubscriptionsList();
   if (tabId === 'news' && typeof window.fetchNewsPosts === 'function') window.fetchNewsPosts();
+  if (tabId === 'profile' && typeof renderUserProfileTab === 'function') renderUserProfileTab();
 }
 
 function handleSubscriptionsTabClick(btn) {
   const subscribed = allSquad.filter(p => starredPlayers.some(id => String(id) === String(p.id)));
   if (subscribed.length === 1) {
-    openPlayerProfile(subscribed[0]);
+    if (document.documentElement.classList.contains('has-liquid-nav')) {
+      switchMainTab('subscriptions', btn);
+      openPlayerProfile(subscribed[0]);
+      document.getElementById('player-profile-modal')?.classList.add('from-subscriptions');
+    } else {
+      openPlayerProfile(subscribed[0]);
+    }
   } else {
     switchMainTab('subscriptions', btn);
   }
@@ -1261,6 +1308,9 @@ async function loadSquad() {
   const { data, error } = await _supabase.from('squad').select('*').order('id', { ascending: true });
   allSquad = error || !data ? [] : data;
 
+  if (!error && Array.isArray(data)) {
+    try { localStorage.setItem('topbin_cache_squad', JSON.stringify(data)); } catch (e) {}
+  }
   const countEl = document.getElementById('header-squad-count');
   if (countEl) countEl.innerText = `${allSquad.length} ${pluralizeRu(allSquad.length, 'игрок', 'игрока', 'игроков')}`;
 
@@ -1277,13 +1327,59 @@ async function loadSquad() {
   if (document.getElementById('match_status')?.value === 'upcoming_roster') renderAdminRoster();
 }
 
-function renderSquadView() {
+let currentSquadFilter = 'general';
+
+function setSquadFilter(filterKey) {
+  currentSquadFilter = filterKey || 'general';
+  renderSquadView(true);
+}
+
+function toggleSquadPlayerStar(playerId, btn, event) {
+  if (event) event.stopPropagation();
+  const isStarred = starredPlayers.some(id => String(id) === String(playerId));
+  if (!isStarred) {
+    starredPlayers.push(playerId);
+    if (tg?.HapticFeedback) try { tg.HapticFeedback.impactOccurred('medium'); } catch (e) {}
+  } else {
+    starredPlayers = starredPlayers.filter(id => String(id) !== String(playerId));
+    if (tg?.HapticFeedback) try { tg.HapticFeedback.impactOccurred('light'); } catch (e) {}
+  }
+  localStorage.setItem('starred_players', JSON.stringify(starredPlayers));
+  renderSubscriptionsList();
+
+  if (btn) {
+    const nowStarred = !isStarred;
+    btn.classList.toggle('starred', nowStarred);
+    btn.setAttribute('aria-pressed', nowStarred ? 'true' : 'false');
+    btn.title = nowStarred ? 'Убрать из избранного' : 'В избранное';
+    btn.classList.remove('star-pop');
+    void btn.offsetWidth;
+    btn.classList.add('star-pop');
+  }
+}
+
+function renderSquadView(animateList = false) {
   const container = document.getElementById('squad-list-container');
   if (!container) return;
   if (allSquad.length === 0) {
     container.innerHTML = '<div class="empty-card-placeholder">Состав пока не заполнен</div>';
     return;
   }
+
+  const filterPills = [
+    { key: 'general', label: 'Общий' },
+    { key: 'age',     label: 'Возраст' },
+    { key: 'height',  label: 'Рост' },
+    { key: 'rating',  label: 'Рейтинг' }
+  ];
+
+  const pillsHtml = `
+    <div class="squad-filter-bar">
+      ${filterPills.map(fp => `
+        <button type="button" class="squad-filter-pill ${currentSquadFilter === fp.key ? 'active' : ''}" onclick="setSquadFilter('${fp.key}')">${fp.label}</button>
+      `).join('')}
+    </div>
+  `;
 
   const groups = {
     'FW': { title: 'Нападающие', players: [] },
@@ -1298,61 +1394,72 @@ function renderSquadView() {
     else groups['MF'].players.push(p);
   });
 
-  let html = '';
+  const starSvg = `<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`;
+
+  let listHtml = '';
   for (const key in groups) {
     const group = groups[key];
     if (group.players.length > 0) {
-      html += `
-        <div class="sofa-squad-section">
-          <div class="squad-group-header">
-            <div class="squad-group-title">
-              <span class="pos-accent-dot ${key}"></span>
-              <span>${group.title}</span>
-            </div>
-            <span class="squad-group-count">${group.players.length}</span>
-          </div>
+      listHtml += `
+        <div class="sofa-squad-section sofa-squad-sheet">
+          <div class="sofa-squad-group-title">${group.title}</div>
       `;
 
       group.players.forEach(p => {
-        const posText = getPlayerPositionsString(p);
+        const allPos = getPlayerPositionsString(p).split(',').map(s => s.trim()).filter(Boolean);
+        const posShort = allPos.slice(0, 2).join(', ');
         const safeName = p.name.replace(/'/g, "\\'");
+        const isStarred = starredPlayers.some(id => String(id) === String(p.id));
         const summary = getPlayerSeasonSummary(p);
-        const ratingChip = (summary && summary.avgRating)
-          ? `<span class="sofa-rating-chip" title="Средний рейтинг сезона" style="background:${getRatingColor(summary.avgRating)};">${summary.avgRating.toFixed(2)}</span>`
-          : '';
-        const miniStats = summary
-          ? `<span style="font-size:11.5px; color:var(--hint); font-weight:600;">${summary.mp} и • ${summary.gls} г</span>`
+
+        let rightExtraHtml = '';
+        if (currentSquadFilter === 'age') {
+          const ageStr = calculateAgeFormatted(p.dob) || (p.age ? `${p.age} лет` : '—');
+          rightExtraHtml = `<span class="sofa-squad-metric">${ageStr}</span>`;
+        } else if (currentSquadFilter === 'height') {
+          const hStr = p.height ? String(p.height).replace(/cm/i, 'см') : '—';
+          rightExtraHtml = `<span class="sofa-squad-metric">${hStr}</span>`;
+        } else if (currentSquadFilter === 'rating') {
+          rightExtraHtml = (summary && summary.avgRating)
+            ? `<span class="sofa-rating-chip" style="background:${getRatingColor(summary.avgRating)};">${summary.avgRating.toFixed(2)}</span>`
+            : `<span class="sofa-squad-metric">—</span>`;
+        }
+
+        const statusHtml = p.status
+          ? `<div class="sofa-squad-status"><span class="sofa-squad-status-cross">+</span><span>${escapeAttr(p.status)}</span></div>`
           : '';
 
-        html += `
-          <div class="player-row-card clickable-card" onclick="openPlayerProfileByName('${safeName}')">
-            <div class="player-left">
-              <div class="player-avatar">${renderAvatarInner(p.photo_url, p.number || '•')}</div>
-              <div>
-                <div class="player-info-name">
-                  <span>${p.name}</span>
-                  ${p.number ? `<span class="player-jersey-num">#${p.number}</span>` : ''}
-                </div>
-                <div class="player-info-meta">
-                  ${renderNationalityWithFlag(p.nationality || 'RUS')}
-                  <span>•</span>
-                  <span>${posText}</span>
-                </div>
-                ${p.status ? `<div class="player-status-badge">${p.status}</div>` : ''}
+        listHtml += `
+          <div class="sofa-squad-row clickable-card" onclick="openPlayerProfileByName('${safeName}')">
+            <div class="sofa-squad-avatar">${renderAvatarInner(p.photo_url, p.number || '•')}</div>
+            <div class="sofa-squad-info">
+              <div class="sofa-squad-name">${p.name}</div>
+              <div class="sofa-squad-sub">
+                ${p.number ? `<span class="sofa-squad-num">${p.number}</span>` : ''}
+                ${posShort ? `<span class="sofa-squad-pos">${posShort}</span>` : ''}
+                <span class="sofa-squad-nat">${renderNationalityWithFlag(p.nationality || 'RUS')}</span>
               </div>
+              ${statusHtml}
             </div>
-            <div class="player-right-stats">
-              ${miniStats}
-              ${ratingChip}
+            <div class="sofa-squad-right">
+              ${rightExtraHtml}
+              <button type="button" class="sofa-squad-star-btn ${isStarred ? 'starred' : ''}" aria-pressed="${isStarred ? 'true' : 'false'}" title="${isStarred ? 'Убрать из избранного' : 'В избранное'}" onclick="toggleSquadPlayerStar('${p.id}', this, event)">
+                ${starSvg}
+              </button>
             </div>
           </div>
         `;
       });
 
-      html += `</div>`;
+      listHtml += `</div>`;
     }
   }
-  container.innerHTML = html;
+
+  container.innerHTML = `${pillsHtml}<div class="sofa-squad-list-wrap">${listHtml}</div>`;
+  if (animateList) {
+    const wrap = container.querySelector('.sofa-squad-list-wrap');
+    if (wrap) playTabAnimation(wrap, 'up');
+  }
 }
 
 /* ==========================================================================
@@ -1362,6 +1469,9 @@ async function loadMatches() {
   const { data, error } = await _supabase.from('matches').select('*').order('id', { ascending: false });
   allMatches = error || !data ? [] : data;
   window.allMatches = allMatches;
+  if (!error && Array.isArray(data)) {
+    try { localStorage.setItem('topbin_cache_matches', JSON.stringify(data)); } catch (e) {}
+  }
 
   const lbl = document.getElementById('matches-count-label');
   if (lbl) lbl.innerText = `Матчей: ${allMatches.length}`;
@@ -1432,6 +1542,38 @@ function renderMatchesList() {
               .map(([n, c]) => c > 1 ? `⚽ ${n} (${c})` : `⚽ ${n}`)
               .join(' • ');
           }
+        }
+      } catch (e) {}
+    }
+
+    // Если хронология голов пуста — подтягиваем голы игроков прямо из расстановок Матч-центра
+    if (!isUpcoming && !scorersPreview) {
+      try {
+        const lineupScorers = new Map();
+        for (const tNum of [1, 2]) {
+          const lObj = normalizeLineupChanges(getParsedLineupForMatch(m, tNum));
+          const allPhases = [lObj.startingXI || []];
+          if (Array.isArray(lObj.changes)) {
+            lObj.changes.forEach(ch => {
+              if (ch && Array.isArray(ch.players)) allPhases.push(ch.players);
+            });
+          }
+          allPhases.forEach(pList => {
+            pList.forEach(pl => {
+              const g = Number(pl?.stats?.goals || 0);
+              const nm = cleanGoalName(pl?.name);
+              if (g > 0 && nm) {
+                const prev = lineupScorers.get(nm) || 0;
+                if (g > prev) lineupScorers.set(nm, g);
+              }
+            });
+          });
+        }
+        if (lineupScorers.size > 0) {
+          scorersPreview = Array.from(lineupScorers.entries())
+            .sort((a, b) => b[1] - a[1])
+            .map(([n, c]) => c > 1 ? `⚽ ${n} (${c})` : `⚽ ${n}`)
+            .join(' • ');
         }
       } catch (e) {}
     }
@@ -2133,83 +2275,30 @@ function renderMatchLineupView(teamNum) {
     }
   } else {
     if (pitchWrap) pitchWrap.style.display = 'block';
-    if (pitchEl) pitchEl.style.display = 'block';
+    if (pitchEl) {
+      pitchEl.style.display = 'block';
+      pitchEl.classList.remove('pitch-split-mode');
+    }
     benchCard.style.display = 'block';
-    toggleGroup.style.display = 'flex';
     rosterContainer.style.display = 'none';
 
     const pitchContainer = document.getElementById('viewer-pitch-players');
     pitchContainer.innerHTML = '';
 
-    let lineupData = null;
-    if (teamNum === 1 && currentMatchObject.lineup1) {
-      try { lineupData = typeof currentMatchObject.lineup1 === 'string' ? JSON.parse(currentMatchObject.lineup1) : currentMatchObject.lineup1; } catch (e) {}
-    } else if (teamNum === 2 && currentMatchObject.lineup2) {
-      try { lineupData = typeof currentMatchObject.lineup2 === 'string' ? JSON.parse(currentMatchObject.lineup2) : currentMatchObject.lineup2; } catch (e) {}
-    }
+    const lineup1Data = normalizeLineupChanges(getParsedLineupForMatch(currentMatchObject, 1));
+    const lineup2Data = normalizeLineupChanges(getParsedLineupForMatch(currentMatchObject, 2));
+    const displayMode = lineup1Data.displayMode || 'tabs';
 
-    if (!lineupData || !lineupData.startingXI) {
-      lineupData = getDefaultLineup('Команда ' + teamNum);
-    }
-    normalizeLineupChanges(lineupData);
-
-    const changes = lineupData.changes || [];
-    if (currentViewerPhaseIdx > changes.length) currentViewerPhaseIdx = 0;
-
-    const dropdownWrap = document.getElementById('viewer-phase-dropdown-wrap');
-    const altBtn = document.getElementById('viewer-alt-formation-btn');
-    const phaseMenu = document.getElementById('viewer-phase-menu');
-    const phaseLabel = document.getElementById('viewer-pitch-phase-label');
-
-    const hasChanges = changes.length > 0;
-    if (dropdownWrap) dropdownWrap.style.display = hasChanges ? 'block' : 'none';
-    if (altBtn) {
-      altBtn.classList.toggle('active', currentViewerPhaseIdx > 0);
-      altBtn.innerText = currentViewerPhaseIdx === 0
-        ? '🔄 Смена расстановки ▾'
-        : `🔄 ${currentViewerPhaseIdx} изменение ▾`;
-    }
-
-    if (phaseMenu && hasChanges) {
-      let menuHtml = `
-        <button type="button" class="pitch-phase-option ${currentViewerPhaseIdx === 0 ? 'active' : ''}" onclick="selectViewerFormationPhase(0)">
-          <span>Стартовая расстановка</span>
-          ${lineupData.formation ? `<span class="pitch-phase-option-tag">${lineupData.formation}</span>` : (currentViewerPhaseIdx === 0 ? '<span>✓</span>' : '')}
-        </button>
-      `;
-      changes.forEach((ch, idx) => {
-        const pIdx = idx + 1;
-        menuHtml += `
-          <button type="button" class="pitch-phase-option ${currentViewerPhaseIdx === pIdx ? 'active' : ''}" onclick="selectViewerFormationPhase(${pIdx})">
-            <span>${pIdx} изменение состава</span>
-            ${ch.formation ? `<span class="pitch-phase-option-tag">${ch.formation}</span>` : (currentViewerPhaseIdx === pIdx ? '<span>✓</span>' : '')}
-          </button>
-        `;
-      });
-      phaseMenu.innerHTML = menuHtml;
-    }
-
-    const activeChange = currentViewerPhaseIdx > 0 ? changes[currentViewerPhaseIdx - 1] : null;
-    const activePlayers = (activeChange && Array.isArray(activeChange.players))
-      ? activeChange.players
-      : lineupData.startingXI;
-
-    if (phaseLabel) {
-      const formName = activeChange ? activeChange.formation : lineupData.formation;
-      const baseTitle = getPhaseTitle(currentViewerPhaseIdx);
-      phaseLabel.innerText = formName ? `${baseTitle} • ${formName}` : baseTitle;
-    }
-
-    activePlayers.forEach((p, idx) => {
+    const renderPlayerNodeOnPitch = (p, idx, tNum, phaseIdx, xPct, yPct, extraAvatarClass = '') => {
       const el = document.createElement('div');
       el.className = 'pitch-player-abs';
-      el.style.left = p.x + '%';
-      el.style.top = p.y + '%';
+      el.style.left = xPct + '%';
+      el.style.top = yPct + '%';
 
       const foundInSquad = findSquadPlayerByName(p.name);
       el.onclick = (e) => {
         e.stopPropagation();
-        openMatchPlayerBreakdownModal(teamNum, idx, currentViewerPhaseIdx);
+        openMatchPlayerBreakdownModal(tNum, idx, phaseIdx);
       };
 
       const pRating = (p.rating !== undefined && p.rating !== null) ? parseFloat(p.rating) : 6.0;
@@ -2231,7 +2320,7 @@ function renderMatchLineupView(teamNum) {
 
       el.innerHTML = `
         <div class="pitch-node-head">
-          <div class="player-avatar-circle ${p.isGk ? 'gk' : ''}">${renderAvatarInner(foundInSquad?.photo_url, p.num || '•')}</div>
+          <div class="player-avatar-circle ${p.isGk ? 'gk' : ''} ${extraAvatarClass}">${renderAvatarInner(foundInSquad?.photo_url || p.photo_url, p.num || '•')}</div>
           ${eventPills}
         </div>
         <div class="pitch-rating-row">
@@ -2241,7 +2330,138 @@ function renderMatchLineupView(teamNum) {
         <div class="player-name-label">${p.num ? p.num + ' ' : ''}${p.name}</div>
       `;
       pitchContainer.appendChild(el);
-    });
+    };
+
+    const dropdownWrap = document.getElementById('viewer-phase-dropdown-wrap');
+    const altBtn = document.getElementById('viewer-alt-formation-btn');
+    const phaseMenu = document.getElementById('viewer-phase-menu');
+    const phaseLabel = document.getElementById('viewer-pitch-phase-label');
+
+    let lineupData = (displayMode === 'single') ? lineup1Data : (teamNum === 2 ? lineup2Data : lineup1Data);
+
+    if (displayMode === 'split') {
+      toggleGroup.style.display = 'none';
+      if (pitchEl) pitchEl.classList.add('pitch-split-mode');
+
+      const ch1 = lineup1Data.changes || [];
+      const ch2 = lineup2Data.changes || [];
+      const maxCh = Math.max(ch1.length, ch2.length);
+      if (currentViewerPhaseIdx > maxCh) currentViewerPhaseIdx = 0;
+
+      const hasChanges = maxCh > 0;
+      if (dropdownWrap) dropdownWrap.style.display = hasChanges ? 'block' : 'none';
+      if (altBtn) {
+        altBtn.classList.toggle('active', currentViewerPhaseIdx > 0);
+        altBtn.innerText = currentViewerPhaseIdx === 0
+          ? '🔄 Смена расстановки ▾'
+          : `🔄 ${currentViewerPhaseIdx} изменение ▾`;
+      }
+      if (phaseMenu && hasChanges) {
+        let menuHtml = `
+          <button type="button" class="pitch-phase-option ${currentViewerPhaseIdx === 0 ? 'active' : ''}" onclick="selectViewerFormationPhase(0)">
+            <span>Стартовая расстановка</span>
+            ${currentViewerPhaseIdx === 0 ? '<span>✓</span>' : ''}
+          </button>
+        `;
+        for (let i = 1; i <= maxCh; i++) {
+          menuHtml += `
+            <button type="button" class="pitch-phase-option ${currentViewerPhaseIdx === i ? 'active' : ''}" onclick="selectViewerFormationPhase(${i})">
+              <span>${i} изменение состава</span>
+              ${currentViewerPhaseIdx === i ? '<span>✓</span>' : ''}
+            </button>
+          `;
+        }
+        phaseMenu.innerHTML = menuHtml;
+      }
+
+      const ph1 = currentViewerPhaseIdx > 0 && ch1[currentViewerPhaseIdx - 1] ? currentViewerPhaseIdx : 0;
+      const ph2 = currentViewerPhaseIdx > 0 && ch2[currentViewerPhaseIdx - 1] ? currentViewerPhaseIdx : 0;
+      const act1 = ph1 > 0 ? ch1[ph1 - 1].players : lineup1Data.startingXI;
+      const act2 = ph2 > 0 ? ch2[ph2 - 1].players : lineup2Data.startingXI;
+      const f1 = ph1 > 0 ? ch1[ph1 - 1].formation : lineup1Data.formation;
+      const f2 = ph2 > 0 ? ch2[ph2 - 1].formation : lineup2Data.formation;
+
+      if (phaseLabel) {
+        phaseLabel.innerText = getPhaseTitle(currentViewerPhaseIdx);
+      }
+
+      const tagTop = document.createElement('div');
+      tagTop.className = 'pitch-split-team-tag top';
+      tagTop.textContent = `${currentMatchObject.team1 || 'Команда 1'}${f1 ? ' • ' + f1 : ''}`;
+      pitchContainer.appendChild(tagTop);
+
+      const tagBot = document.createElement('div');
+      tagBot.className = 'pitch-split-team-tag bottom';
+      tagBot.textContent = `${currentMatchObject.team2 || 'Команда 2'}${f2 ? ' • ' + f2 : ''}`;
+      pitchContainer.appendChild(tagBot);
+
+      // Команда 1 на верхней половине поля (вратарь сверху, атака к центру)
+      (act1 || []).forEach((p, idx) => {
+        const mappedY = Math.max(7, Math.min(45, 7 + (100 - Number(p.y || 50)) * 0.39));
+        renderPlayerNodeOnPitch(p, idx, 1, ph1, p.x, mappedY, '');
+      });
+
+      // Команда 2 на нижней половине поля (атака к центру, вратарь снизу)
+      (act2 || []).forEach((p, idx) => {
+        const mappedY = Math.max(55, Math.min(93, 54 + Number(p.y || 50) * 0.39));
+        renderPlayerNodeOnPitch(p, idx, 2, ph2, p.x, mappedY, 'team2-ring');
+      });
+
+      lineupData = {
+        ...lineup1Data,
+        bench: [...(lineup1Data.bench || []), ...(lineup2Data.bench || [])]
+      };
+    } else {
+      const effectiveTeam = (displayMode === 'single') ? 1 : teamNum;
+      toggleGroup.style.display = (displayMode === 'single') ? 'none' : 'flex';
+      lineupData = (effectiveTeam === 2) ? lineup2Data : lineup1Data;
+
+      const changes = lineupData.changes || [];
+      if (currentViewerPhaseIdx > changes.length) currentViewerPhaseIdx = 0;
+
+      const hasChanges = changes.length > 0;
+      if (dropdownWrap) dropdownWrap.style.display = hasChanges ? 'block' : 'none';
+      if (altBtn) {
+        altBtn.classList.toggle('active', currentViewerPhaseIdx > 0);
+        altBtn.innerText = currentViewerPhaseIdx === 0
+          ? '🔄 Смена расстановки ▾'
+          : `🔄 ${currentViewerPhaseIdx} изменение ▾`;
+      }
+
+      if (phaseMenu && hasChanges) {
+        let menuHtml = `
+          <button type="button" class="pitch-phase-option ${currentViewerPhaseIdx === 0 ? 'active' : ''}" onclick="selectViewerFormationPhase(0)">
+            <span>Стартовая расстановка</span>
+            ${lineupData.formation ? `<span class="pitch-phase-option-tag">${lineupData.formation}</span>` : (currentViewerPhaseIdx === 0 ? '<span>✓</span>' : '')}
+          </button>
+        `;
+        changes.forEach((ch, idx) => {
+          const pIdx = idx + 1;
+          menuHtml += `
+            <button type="button" class="pitch-phase-option ${currentViewerPhaseIdx === pIdx ? 'active' : ''}" onclick="selectViewerFormationPhase(${pIdx})">
+              <span>${pIdx} изменение состава</span>
+              ${ch.formation ? `<span class="pitch-phase-option-tag">${ch.formation}</span>` : (currentViewerPhaseIdx === pIdx ? '<span>✓</span>' : '')}
+            </button>
+          `;
+        });
+        phaseMenu.innerHTML = menuHtml;
+      }
+
+      const activeChange = currentViewerPhaseIdx > 0 ? changes[currentViewerPhaseIdx - 1] : null;
+      const activePlayers = (activeChange && Array.isArray(activeChange.players))
+        ? activeChange.players
+        : lineupData.startingXI;
+
+      if (phaseLabel) {
+        const formName = activeChange ? activeChange.formation : lineupData.formation;
+        const baseTitle = getPhaseTitle(currentViewerPhaseIdx);
+        phaseLabel.innerText = formName ? `${baseTitle} • ${formName}` : baseTitle;
+      }
+
+      (activePlayers || []).forEach((p, idx) => {
+        renderPlayerNodeOnPitch(p, idx, effectiveTeam, currentViewerPhaseIdx, p.x, p.y, '');
+      });
+    }
 
     const subsContainer = document.getElementById('subs-list');
     subsContainer.innerHTML = '';
@@ -2312,6 +2532,7 @@ function toggleStarForBreakdownPlayer(playerId) {
   else starredPlayers = starredPlayers.filter(id => String(id) !== String(playerId));
   localStorage.setItem('starred_players', JSON.stringify(starredPlayers));
   renderSubscriptionsList();
+  if (typeof renderSquadView === 'function') renderSquadView(false);
 
   const btn = document.getElementById('mp-breakdown-star');
   if (btn) {
@@ -2321,7 +2542,7 @@ function toggleStarForBreakdownPlayer(playerId) {
   }
 }
 
-function openMatchPlayerBreakdownModal(teamNum, playerIdx, phaseIdx = 0, swipeDir = null) {
+function openMatchPlayerBreakdownModal(teamNum, playerIdx, phaseIdx = 0, swipeDir = null, hideSwitcher = false) {
   if (!currentMatchObject) return;
   const match = currentMatchObject;
   const lineup = normalizeLineupChanges(getParsedLineupForMatch(match, teamNum));
@@ -2330,7 +2551,7 @@ function openMatchPlayerBreakdownModal(teamNum, playerIdx, phaseIdx = 0, swipeDi
   const p = players[playerIdx];
   if (!p) return;
 
-  currentBreakdownContext = { teamNum, playerIdx, phaseIdx, count: players.length };
+  currentBreakdownContext = { teamNum, playerIdx, phaseIdx, count: players.length, hideSwitcher: Boolean(hideSwitcher) };
 
   const squadP = findSquadPlayerByName(p.name);
   const displayName = squadP ? squadP.name : p.name;
@@ -2448,11 +2669,11 @@ function openMatchPlayerBreakdownModal(teamNum, playerIdx, phaseIdx = 0, swipeDi
     contentEl.innerHTML = `
       <div class="mp-header-top mp-anim-block" style="--d:0;">
         <div class="mp-player-main">
-          <div class="mp-avatar">${renderAvatarInner(squadP?.photo_url, p.num || '•')}</div>
+          <div class="mp-avatar">${renderAvatarInner(squadP?.photo_url || p.photo_url, p.num || '•')}</div>
           <div style="min-width:0;">
             <div class="mp-name-line">
               <span class="mp-name">${displayName}</span>
-              ${squadP ? `<button type="button" id="mp-breakdown-star" class="mp-star-btn ${isStarred ? 'active' : ''}" onclick="toggleStarForBreakdownPlayer(${squadP.id})" title="В избранное">${isStarred ? '★' : '☆'}</button>` : ''}
+              ${(squadP && !p.isGuest) ? `<button type="button" id="mp-breakdown-star" class="mp-star-btn ${isStarred ? 'active' : ''}" onclick="toggleStarForBreakdownPlayer(${squadP.id})" title="В избранное">${isStarred ? '★' : '☆'}</button>` : ''}
             </div>
             <div class="mp-rating-meta-row">
               <span class="sofa-rating-chip lg mp-anim-badge" style="background:${ratingColor};">${formatMatchRating(pRating)}</span>
@@ -2463,7 +2684,7 @@ function openMatchPlayerBreakdownModal(teamNum, playerIdx, phaseIdx = 0, swipeDi
 
         <div class="mp-header-right">
           <button type="button" class="modal-close-x" onclick="closeMatchPlayerBreakdownModal()" aria-label="Закрыть">✕</button>
-          <button type="button" class="mp-profile-pill" onclick="closeMatchPlayerBreakdownModal(); openPlayerProfileByName('${safeName}')">Профиль ›</button>
+          ${(squadP && !p.isGuest) ? `<button type="button" class="mp-profile-pill" onclick="closeMatchPlayerBreakdownModal(); openPlayerProfileByName('${safeName}')">Профиль ›</button>` : ''}
         </div>
       </div>
 
@@ -2508,12 +2729,14 @@ function openMatchPlayerBreakdownModal(teamNum, playerIdx, phaseIdx = 0, swipeDi
 
   const switcherEl = document.getElementById('mp-switcher-bar');
   if (switcherEl) {
+    switcherEl.style.display = hideSwitcher ? 'none' : '';
+    if (!hideSwitcher) {
     switcherEl.innerHTML = players.map((pl, idx) => {
       const sp = findSquadPlayerByName(pl.name);
       const isActive = idx === playerIdx;
       return `
         <button type="button" class="mp-switch-pill ${isActive ? 'active' : ''}" onclick="openMatchPlayerBreakdownModal(${teamNum}, ${idx}, ${phaseIdx})">
-          <span class="mp-switch-avatar">${renderAvatarInner(sp?.photo_url, pl.num || '•')}</span>
+          <span class="mp-switch-avatar">${renderAvatarInner(sp?.photo_url || pl.photo_url, pl.num || '•')}</span>
           <span>${pl.name}</span>
         </button>
       `;
@@ -2521,6 +2744,7 @@ function openMatchPlayerBreakdownModal(teamNum, playerIdx, phaseIdx = 0, swipeDi
     const activePill = switcherEl.querySelector('.mp-switch-pill.active');
     if (activePill) {
       requestAnimationFrame(() => activePill.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' }));
+    }
     }
   }
 
@@ -2549,14 +2773,6 @@ function openPlayerProfileByName(playerName) {
   const player = findSquadPlayerByName(playerName);
   if (player) {
     openPlayerProfile(player);
-  } else {
-    openPlayerProfile({
-      id: 'temp_' + playerName,
-      name: playerName,
-      number: '•',
-      position: 'FW',
-      status: ''
-    });
   }
 }
 
@@ -2648,12 +2864,15 @@ function openPlayerProfile(player) {
   switchProfileTab('details', firstProfileTab);
 
   renderPlayerCareer(player);
+  renderPlayerLast12Months(player);
+  renderPlayerPositionsMap(player);
   renderPlayerTrophies(player);
   renderPlayerMatchesHistory(player);
   loadMediaPosts(player.id);
 
   const profileModal = document.getElementById('player-profile-modal');
   if (profileModal) {
+    profileModal.classList.remove('from-subscriptions');
     profileModal.style.zIndex = ++modalZCounter;
     profileModal.classList.add('active');
     syncBodyModalLock();
@@ -2663,7 +2882,7 @@ function openPlayerProfile(player) {
 
 function closePlayerProfile() {
   const modal = document.getElementById('player-profile-modal');
-  if (modal) modal.classList.remove('active');
+  if (modal) modal.classList.remove('active', 'from-subscriptions');
   currentPlayerId = null;
   currentPlayerViewing = null;
   syncBodyModalLock();
@@ -3698,27 +3917,104 @@ const FORMATIONS_5V5 = {
   '1-1-3':   [{ x: 50, y: 88 }, { x: 50, y: 71 }, { x: 50, y: 49 }, { x: 20, y: 24 }, { x: 50, y: 19 }, { x: 80, y: 24 }]
 };
 
+function buildFormationCoordsFromPattern(pattern) {
+  // pattern e.g. '4-2-3-1' or '2-3-1' or '1-0' -> GK at (50, 88) + outfield lines from defense to attack
+  const rawLines = String(pattern).split('-').map(n => Number(n));
+  const nonZeroLines = rawLines.map((cnt, idx) => ({ cnt, idx })).filter(x => x.cnt > 0);
+  const coords = [{ x: 50, y: 88 }];
+
+  const totalLines = rawLines.length;
+  // Распределяем Y по линиям от обороны (70%) до атаки (19%)
+  const lineYs = totalLines === 1
+    ? [46]
+    : totalLines === 2
+      ? [66, 26]
+      : totalLines === 3
+        ? [70, 46, 21]
+        : [72, 54, 36, 18];
+
+  rawLines.forEach((cnt, lineIdx) => {
+    if (cnt <= 0) return;
+    const baseY = lineYs[lineIdx] ?? 46;
+    for (let i = 0; i < cnt; i++) {
+      let x;
+      if (cnt === 1) {
+        x = 50;
+      } else if (cnt === 2) {
+        x = i === 0 ? 28 : 72;
+      } else if (cnt === 3) {
+        x = i === 0 ? 20 : (i === 1 ? 50 : 80);
+      } else if (cnt === 4) {
+        x = [16, 39, 61, 84][i];
+      } else {
+        const pad = 13;
+        x = Math.round(pad + (i * (100 - pad * 2)) / (cnt - 1));
+      }
+      // Лёгкий естественный изгиб флангов для реалистичности (как на Sofascore)
+      const isEdge = cnt >= 3 && (i === 0 || i === cnt - 1);
+      const yOffset = (lineIdx === 0 && isEdge) ? -3 : ((lineIdx === totalLines - 1 && isEdge) ? 3 : 0);
+      coords.push({ x, y: Math.max(14, Math.min(76, baseY + yOffset)) });
+    }
+  });
+  return coords;
+}
+
+const FORMATION_PATTERNS_BY_COUNT = {
+  2:  ['1-0', '0-1'],
+  3:  ['1-1', '2-0', '0-2'],
+  4:  ['1-1-1', '2-1', '1-2', '3-0'],
+  5:  ['1-2-1', '2-2', '2-1-1', '1-1-2', '3-1'],
+  6:  Object.keys(FORMATIONS_5V5),
+  7:  ['2-3-1', '3-2-1', '2-2-2', '3-1-2', '1-3-2', '2-1-3'],
+  8:  ['3-3-1', '3-2-2', '2-3-2', '2-4-1', '3-1-3', '4-2-1'],
+  9:  ['3-3-2', '3-4-1', '4-3-1', '3-2-3', '2-4-2', '4-2-2'],
+  10: ['4-3-2', '4-4-1', '3-4-2', '3-3-3', '4-2-3', '3-5-1'],
+  11: ['4-3-3', '4-4-2', '4-2-3-1', '3-5-2', '3-4-3', '5-3-2', '4-1-4-1']
+};
+
+function getFormationsMapForCount(playerCount) {
+  if (playerCount === 6) return FORMATIONS_5V5;
+  const patterns = FORMATION_PATTERNS_BY_COUNT[playerCount];
+  if (!patterns) return {};
+  const map = {};
+  patterns.forEach(pat => {
+    map[pat] = buildFormationCoordsFromPattern(pat);
+  });
+  return map;
+}
+
 function renderAdminFormationPresets() {
   const container = document.getElementById('admin-formation-presets');
   if (!container) return;
 
   const lineup = normalizeLineupChanges((currentAdminTeam === 1) ? adminLineup1 : adminLineup2);
+  const players = getActiveAdminFormationArray();
+  const count = players ? players.length : 6;
+  const map = getFormationsMapForCount(count);
+  const keys = Object.keys(map);
+
   const activeKey = currentAdminPhaseIdx > 0
     ? lineup?.changes?.[currentAdminPhaseIdx - 1]?.formation
     : lineup?.formation;
 
-  container.innerHTML = Object.keys(FORMATIONS_5V5).map(key => `
+  if (keys.length === 0) {
+    container.innerHTML = `<span style="font-size:12px; color:var(--hint);">Свободная расстановка (${count} игр.)</span>`;
+    return;
+  }
+
+  container.innerHTML = keys.map(key => `
     <button type="button" class="formation-pill-btn ${activeKey === key ? 'active' : ''}" onclick="applyAdminFormationPreset('${key}')">${key}</button>
   `).join('');
 }
 
 function applyAdminFormationPreset(formationKey) {
-  const coords = FORMATIONS_5V5[formationKey];
-  if (!coords) return;
-
   const lineup = normalizeLineupChanges((currentAdminTeam === 1) ? adminLineup1 : adminLineup2);
   const players = getActiveAdminFormationArray();
   if (!players || players.length === 0) return;
+
+  const map = getFormationsMapForCount(players.length);
+  const coords = map[formationKey] || FORMATIONS_5V5[formationKey];
+  if (!coords) return;
 
   players.forEach((p, idx) => {
     if (coords[idx]) {
@@ -3737,8 +4033,9 @@ function applyAdminFormationPreset(formationKey) {
 
   renderAdminFormationPresets();
 
+  const mode = (adminLineup1 && adminLineup1.displayMode) ? adminLineup1.displayMode : 'tabs';
   const nodes = document.querySelectorAll('#admin-pitch-players .pitch-player-abs');
-  if (nodes.length === players.length) {
+  if (mode !== 'split' && nodes.length === players.length) {
     nodes.forEach((node, idx) => {
       node.style.left = players[idx].x + '%';
       node.style.top = players[idx].y + '%';
@@ -3835,6 +4132,23 @@ function deleteCurrentAdminFormationChange() {
   renderAdminPitch();
 }
 
+function onAdminLineupDisplayModeChange() {
+  const sel = document.getElementById('admin-lineup-display-mode');
+  const mode = sel ? sel.value : 'tabs';
+  if (!adminLineup1) adminLineup1 = getDefaultLineup('Команда 1');
+  adminLineup1.displayMode = mode;
+
+  const t2Btn = document.getElementById('admin-t2-btn');
+  if (t2Btn) {
+    t2Btn.style.display = (mode === 'single') ? 'none' : '';
+  }
+  if (mode === 'single' && currentAdminTeam === 2) {
+    selectAdminLineupTeam(1);
+    return;
+  }
+  if (typeof renderAdminPitch === 'function') renderAdminPitch();
+}
+
 function selectAdminLineupTeam(teamNum) {
   const changed = currentAdminTeam !== teamNum;
   currentAdminTeam = teamNum;
@@ -3849,46 +4163,104 @@ function selectAdminLineupTeam(teamNum) {
   }
 }
 
+function getAdminFormationArrayForTeam(teamNum) {
+  const lineup = (teamNum === 1) ? adminLineup1 : adminLineup2;
+  normalizeLineupChanges(lineup);
+  if (currentAdminPhaseIdx > 0 && lineup.changes[currentAdminPhaseIdx - 1]) {
+    return lineup.changes[currentAdminPhaseIdx - 1].players;
+  }
+  return lineup.startingXI;
+}
+
 function renderAdminPitch() {
+  const pitchEl = document.getElementById('admin-pitch');
   const pitchContainer = document.getElementById('admin-pitch-players');
   if (!pitchContainer) return;
   pitchContainer.innerHTML = '';
   updateAdminFormationPhaseUI();
 
-  const players = getActiveAdminFormationArray();
-  if (!players || players.length === 0) return;
+  const activeArr = getAdminFormationArrayForTeam(currentAdminTeam) || [];
+  const countBadge = document.getElementById('admin-pitch-count-badge');
+  if (countBadge) countBadge.textContent = String(activeArr.length);
 
-  players.forEach((p, idx) => {
+  const mode = (adminLineup1 && adminLineup1.displayMode) ? adminLineup1.displayMode : 'tabs';
+  if (pitchEl) pitchEl.classList.toggle('pitch-split-mode', mode === 'split');
+
+  const appendAdminNode = (p, idx, teamNum, xPct, yPct, isSplit) => {
     const el = document.createElement('div');
     el.className = 'pitch-player-abs';
-    el.style.left = p.x + '%';
-    el.style.top = p.y + '%';
+    el.style.left = xPct + '%';
+    el.style.top = yPct + '%';
 
     const foundInSquad = findSquadPlayerByName(p.name);
     const pRating = (p.rating !== undefined && p.rating !== null) ? parseFloat(p.rating) : 6.0;
     const ratingColor = getRatingColor(pRating);
+    const ringCls = (isSplit && teamNum === 2) ? 'team2-ring' : '';
 
     el.innerHTML = `
       <div class="pitch-node-head">
-        <div class="player-avatar-circle ${p.isGk ? 'gk' : ''}">${renderAvatarInner(foundInSquad?.photo_url, p.num || '•')}</div>
+        <div class="player-avatar-circle ${p.isGk ? 'gk' : ''} ${ringCls}">${renderAvatarInner(foundInSquad?.photo_url || p.photo_url, p.num || '•')}</div>
       </div>
       <div class="player-rating-badge" style="background-color: ${ratingColor};">${formatMatchRating(pRating)}</div>
       <div class="player-name-label">${p.name}</div>
     `;
 
-    attachAdminPitchPlayerInteractions(el, idx);
+    attachAdminPitchPlayerInteractions(el, idx, teamNum, isSplit);
     pitchContainer.appendChild(el);
+  };
+
+  if (mode === 'split') {
+    const t1Name = (document.getElementById('team1')?.value || '').trim() || 'Команда 1';
+    const t2Name = (document.getElementById('team2')?.value || '').trim() || 'Команда 2';
+
+    const tagTop = document.createElement('div');
+    tagTop.className = 'pitch-split-team-tag top';
+    tagTop.textContent = t1Name;
+    pitchContainer.appendChild(tagTop);
+
+    const tagBot = document.createElement('div');
+    tagBot.className = 'pitch-split-team-tag bottom';
+    tagBot.textContent = t2Name;
+    pitchContainer.appendChild(tagBot);
+
+    const p1 = getAdminFormationArrayForTeam(1) || [];
+    const p2 = getAdminFormationArrayForTeam(2) || [];
+
+    p1.forEach((p, idx) => {
+      const mappedY = Math.max(7, Math.min(45, 7 + (100 - Number(p.y || 50)) * 0.39));
+      appendAdminNode(p, idx, 1, p.x, mappedY, true);
+    });
+    p2.forEach((p, idx) => {
+      const mappedY = Math.max(55, Math.min(93, 54 + Number(p.y || 50) * 0.39));
+      appendAdminNode(p, idx, 2, p.x, mappedY, true);
+    });
+    return;
+  }
+
+  const players = getActiveAdminFormationArray();
+  if (!players || players.length === 0) return;
+
+  players.forEach((p, idx) => {
+    appendAdminNode(p, idx, currentAdminTeam, p.x, p.y, false);
   });
 }
 
-function attachAdminPitchPlayerInteractions(el, playerIndex) {
-  if (!isAdmin) return;
-
+function attachAdminPitchPlayerInteractions(el, playerIndex, teamNum = currentAdminTeam, isSplit = false) {
   let startX = 0;
   let startY = 0;
   let hasDragged = false;
   let isPointerDown = false;
   let activePointerId = null;
+
+  const syncActiveTeamForSlot = () => {
+    if (currentAdminTeam !== teamNum) {
+      currentAdminTeam = teamNum;
+      document.getElementById('admin-t1-btn')?.classList.toggle('active', teamNum === 1);
+      document.getElementById('admin-t2-btn')?.classList.toggle('active', teamNum === 2);
+      updateAdminFormationPhaseUI();
+      renderAdminBenchList();
+    }
+  };
 
   const cancelLongPress = () => {
     if (longPressTimer) {
@@ -3898,8 +4270,10 @@ function attachAdminPitchPlayerInteractions(el, playerIndex) {
   };
 
   el.addEventListener('pointerdown', (e) => {
+    if (!isAdmin) return;
     if (e.button !== undefined && e.button !== 0) return;
     e.preventDefault();
+    syncActiveTeamForSlot();
     isPointerDown = true;
     hasDragged = false;
     isLongPress = false;
@@ -3934,15 +4308,29 @@ function attachAdminPitchPlayerInteractions(el, playerIndex) {
       if (!pitch) return;
       const rect = pitch.getBoundingClientRect();
       const xPct = Math.max(10, Math.min(90, Math.round(((e.clientX - rect.left) / rect.width) * 100)));
-      const yPct = Math.max(10, Math.min(90, Math.round(((e.clientY - rect.top) / rect.height) * 100)));
+      let yPct = Math.round(((e.clientY - rect.top) / rect.height) * 100);
+
+      let storedY = yPct;
+      if (isSplit) {
+        if (teamNum === 1) {
+          yPct = Math.max(7, Math.min(45, yPct));
+          storedY = Math.max(8, Math.min(92, Math.round(100 - (yPct - 7) / 0.39)));
+        } else {
+          yPct = Math.max(55, Math.min(93, yPct));
+          storedY = Math.max(8, Math.min(92, Math.round((yPct - 54) / 0.39)));
+        }
+      } else {
+        yPct = Math.max(10, Math.min(90, yPct));
+        storedY = yPct;
+      }
 
       el.style.left = xPct + '%';
       el.style.top = yPct + '%';
 
-      const players = getActiveAdminFormationArray();
+      const players = getAdminFormationArrayForTeam(teamNum);
       if (players && players[playerIndex]) {
         players[playerIndex].x = xPct;
-        players[playerIndex].y = yPct;
+        players[playerIndex].y = storedY;
       }
     }
   });
@@ -4138,8 +4526,33 @@ function calculateAndSavePlayerRating() {
   closeAdminPlayerStatsModal();
 }
 
+let currentCustomPitchExistingPhoto = '';
+
 function openAdminPlayerSelectModal(playerIndex) {
   selectedPitchPlayerIndex = playerIndex;
+  const players = getActiveAdminFormationArray();
+  const curSlot = (players && players[playerIndex]) ? players[playerIndex] : null;
+  const nameIn = document.getElementById('custom-pitch-name');
+  const numIn = document.getElementById('custom-pitch-num');
+  const fileIn = document.getElementById('custom-pitch-photo-file');
+  const statusEl = document.getElementById('custom-pitch-photo-status');
+
+  if (fileIn) fileIn.value = '';
+  if (curSlot && (curSlot.isGuest || !findSquadPlayerByName(curSlot.name))) {
+    if (nameIn) nameIn.value = (curSlot.name && !/^Игрок\s*\d*$/i.test(curSlot.name) && curSlot.name !== 'Вратарь') ? curSlot.name : '';
+    if (numIn) numIn.value = (curSlot.num && curSlot.num !== '•') ? curSlot.num : '';
+    currentCustomPitchExistingPhoto = curSlot.photo_url || '';
+    if (statusEl) {
+      statusEl.style.display = currentCustomPitchExistingPhoto ? 'block' : 'none';
+      statusEl.textContent = currentCustomPitchExistingPhoto ? 'Текущее фото сохранено (выберите файл, чтобы заменить)' : '';
+    }
+  } else {
+    if (nameIn) nameIn.value = '';
+    if (numIn) numIn.value = '';
+    currentCustomPitchExistingPhoto = '';
+    if (statusEl) { statusEl.style.display = 'none'; statusEl.textContent = ''; }
+  }
+
   const container = document.getElementById('admin-player-select-list');
   container.innerHTML = '';
 
@@ -4172,6 +4585,108 @@ function openAdminPlayerSelectModal(playerIndex) {
   syncBodyModalLock();
 }
 
+
+function addAdminPitchPlayer() {
+  const players = getActiveAdminFormationArray();
+  if (!players) return;
+  if (players.length >= 11) {
+    alert('Максимум 11 игроков на поле для одной команды.');
+    return;
+  }
+  const extraSlots = [
+    { x: 50, y: 34 },
+    { x: 24, y: 36 },
+    { x: 76, y: 36 },
+    { x: 50, y: 60 },
+    { x: 24, y: 58 },
+    { x: 76, y: 58 }
+  ];
+  const pos = extraSlots[(players.length) % extraSlots.length];
+  const nextNum = String(players.length + 1);
+  players.push({
+    name: `Игрок ${nextNum}`,
+    num: nextNum,
+    x: pos.x,
+    y: pos.y,
+    isGk: false,
+    rating: 6.0,
+    stats: {}
+  });
+  const firstKey = Object.keys(getFormationsMapForCount(players.length))[0];
+  if (firstKey) applyAdminFormationPreset(firstKey);
+  else renderAdminPitch();
+}
+
+function removeLastAdminPitchPlayer() {
+  const players = getActiveAdminFormationArray();
+  if (!players || players.length <= 1) {
+    alert('На поле должен оставаться хотя бы 1 игрок.');
+    return;
+  }
+  // Убираем последнего полевого игрока (не вратаря, если есть полевые)
+  let removeIdx = players.length - 1;
+  for (let i = players.length - 1; i >= 0; i--) {
+    if (!players[i].isGk) {
+      removeIdx = i;
+      break;
+    }
+  }
+  players.splice(removeIdx, 1);
+  const firstKey = Object.keys(getFormationsMapForCount(players.length))[0];
+  if (firstKey) applyAdminFormationPreset(firstKey);
+  else renderAdminPitch();
+}
+
+function removeSelectedAdminPitchPlayer() {
+  if (selectedPitchPlayerIndex === null) return;
+  const players = getActiveAdminFormationArray();
+  if (!players || players.length <= 1) {
+    alert('На поле должен оставаться хотя бы 1 игрок.');
+    return;
+  }
+  players.splice(selectedPitchPlayerIndex, 1);
+  selectedPitchPlayerIndex = null;
+  closeAdminPlayerSelectModal();
+  renderAdminPitch();
+}
+
+function assignCustomGuestPlayerToPitch() {
+  if (selectedPitchPlayerIndex === null) return;
+  const nameVal = (document.getElementById('custom-pitch-name')?.value || '').trim();
+  const numVal = (document.getElementById('custom-pitch-num')?.value || '').trim();
+  if (!nameVal) {
+    alert('Введите имя и фамилию игрока!');
+    return;
+  }
+
+  fileToDataUrl('custom-pitch-photo-file', (uploadedPhoto) => {
+    const lineup = (currentAdminTeam === 1) ? adminLineup1 : adminLineup2;
+    const players = getActiveAdminFormationArray();
+    if (players && players[selectedPitchPlayerIndex]) {
+      const slot = players[selectedPitchPlayerIndex];
+      savePlayerRatingToMatchMap(lineup, slot);
+      const existing = findPlayerMatchRatingAndStats(lineup, nameVal);
+
+      slot.name = nameVal;
+      slot.num = numVal || '•';
+      slot.isGuest = true;
+      if (uploadedPhoto) {
+        slot.photo_url = uploadedPhoto;
+      } else if (currentCustomPitchExistingPhoto) {
+        slot.photo_url = currentCustomPitchExistingPhoto;
+      } else {
+        delete slot.photo_url;
+      }
+
+      slot.rating = existing ? existing.rating : 6.0;
+      slot.stats = existing ? existing.stats : {};
+      savePlayerRatingToMatchMap(lineup, slot);
+      renderAdminPitch();
+    }
+    closeAdminPlayerSelectModal();
+  });
+}
+
 function closeAdminPlayerSelectModal() {
   document.getElementById('admin-player-select-modal').classList.remove('active');
   selectedPitchPlayerIndex = null;
@@ -4193,6 +4708,8 @@ function assignSquadPlayerToPitch(squadPlayer) {
 
     slot.name = squadPlayer.name;
     slot.num = squadPlayer.number || '•';
+    delete slot.isGuest;
+    delete slot.photo_url;
     slot.rating = existing ? existing.rating : 6.0;
     slot.stats = existing ? existing.stats : {};
 
@@ -4459,6 +4976,9 @@ function editMatch(id) {
       }
     });
   }
+  const modeSel = document.getElementById('admin-lineup-display-mode');
+  if (modeSel) modeSel.value = (adminLineup1 && adminLineup1.displayMode) ? adminLineup1.displayMode : 'tabs';
+  onAdminLineupDisplayModeChange();
   renderAdminAbsences();
   toggleAdminFields();
 
@@ -4492,6 +5012,9 @@ function resetMatchForm() {
   updateAdminFormationPhaseUI();
 
   renderAdminGoalsBuilder();
+  const modeSel = document.getElementById('admin-lineup-display-mode');
+  if (modeSel) modeSel.value = (adminLineup1 && adminLineup1.displayMode) ? adminLineup1.displayMode : 'tabs';
+  onAdminLineupDisplayModeChange();
   renderAdminAbsences();
   toggleAdminFields();
 
@@ -4755,13 +5278,17 @@ function renderMediaFeed() {
       </div>
     ` : '<div></div>';
 
+    const shareBtnHtml = `<button type="button" class="share-icon-btn sm" onclick="shareMediaPostLink(${post.id})" title="Поделиться ссылкой на пост" aria-label="Поделиться"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg></button>`;
     return `
-      <div class="media-card">
+      <div class="media-card" id="media-post-${post.id}">
         ${mediaTag}
         ${post.caption ? `<div class="media-caption">${post.caption}</div>` : ''}
         <div class="media-footer">
           ${adminButtons}
-          <span class="media-date">${formatDate(post.created_at)}</span>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span class="media-date">${formatDate(post.created_at)}</span>
+            ${shareBtnHtml}
+          </div>
         </div>
       </div>
     `;
@@ -4936,7 +5463,7 @@ window.renderNewsFeed = function() {
     const displayDate = post.created_at ? formatSupabaseDate(post.created_at) : (post.date || '');
 
     return `
-      <article class="news-post-card">
+      <article class="news-post-card" id="news-post-${post.id}">
         <div class="news-post-header">
           <div class="news-author-row">
             <div class="news-author-badge"><img src="${ASSET_LOGO}" alt="TopBin"></div>
@@ -4945,7 +5472,10 @@ window.renderNewsFeed = function() {
               <div class="news-author-sub">Статистический отчет ФК Яйц</div>
             </div>
           </div>
-          <span class="sofa-season-pill" style="font-size:11px;">Обзор</span>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span class="sofa-season-pill" style="font-size:11px;">Обзор</span>
+            <button type="button" class="share-icon-btn sm" onclick="shareNewsPostLink(${post.id})" title="Поделиться ссылкой на новость" aria-label="Поделиться"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg></button>
+          </div>
         </div>
         ${mediaHtml}
         ${post.caption ? `<div class="news-post-caption">${post.caption}</div>` : ''}
@@ -5006,24 +5536,89 @@ window.editNewsPost = async function(id) {
 /* ==========================================================================
    ОПРЕДЕЛЕНИЕ МОБИЛЬНОГО УСТРОЙСТВА И УПРАВЛЕНИЕ СВАЙПАМИ
    ========================================================================== */
-function isMobileDevice() {
+function detectClientPlatform() {
+  const webApp = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : tg;
+  const tgPlatform = String(webApp?.platform || '').toLowerCase();
+  const hasTgInitData = Boolean(webApp?.initData && String(webApp.initData).length > 0);
+  const isTgKnownPlatform = ['android', 'ios', 'android_x', 'tdesktop', 'macos', 'weba', 'webk'].includes(tgPlatform);
+  const isMiniappParam = urlParams.get('miniapp') === '1';
+  const isMiniappIframe = (window.self !== window.top) && /\/miniapp/i.test(document.referrer || '');
+
+  if (hasTgInitData || isTgKnownPlatform || isMiniappParam || isMiniappIframe) {
+    return 'miniapp';
+  }
+
   const ua = navigator.userAgent || '';
-  const isMobileUA = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|Telegram/i.test(ua);
-  const tgPlatform = String(tg?.platform || '').toLowerCase();
-  const isTgMobile = ['android', 'ios', 'android_x'].includes(tgPlatform);
+  const isMobileUA = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua);
   const hasCoarsePointer = Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
   const hasTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
   const isNarrowViewport = window.innerWidth <= 768;
-  const isMiniappFrame = urlParams.get('miniapp') === '1';
 
-  return isTgMobile || isMobileUA || (hasCoarsePointer && hasTouch) || (hasTouch && isNarrowViewport) || (isMiniappFrame && isNarrowViewport);
+  if (isMobileUA || (hasCoarsePointer && hasTouch) || isNarrowViewport) {
+    return 'mobile-web';
+  }
+
+  return 'desktop-web';
+}
+
+function isMobileDevice() {
+  const p = detectClientPlatform();
+  return p === 'miniapp' || p === 'mobile-web';
+}
+
+function updateLiquidNavPill(instant = false) {
+  const navInner = document.querySelector('.bottom-nav-inner');
+  if (!navInner) return;
+  let pill = navInner.querySelector('.nav-liquid-pill');
+  if (!pill) {
+    pill = document.createElement('span');
+    pill.className = 'nav-liquid-pill';
+    pill.setAttribute('aria-hidden', 'true');
+    navInner.insertBefore(pill, navInner.firstChild);
+  }
+  if (!document.documentElement.classList.contains('has-liquid-nav')) {
+    pill.style.opacity = '0';
+    return;
+  }
+  const activeBtn = navInner.querySelector('.nav-item.active');
+  if (!activeBtn || activeBtn.offsetWidth === 0) {
+    pill.style.opacity = '0';
+    return;
+  }
+  const left = activeBtn.offsetLeft;
+  const width = activeBtn.offsetWidth;
+  pill.style.opacity = '1';
+  if (instant) {
+    pill.style.transition = 'none';
+    pill.style.width = width + 'px';
+    pill.style.transform = `translateX(${left}px)`;
+    void pill.offsetWidth;
+    pill.style.transition = '';
+  } else {
+    pill.style.width = width + 'px';
+    pill.style.transform = `translateX(${left}px)`;
+  }
 }
 
 function syncDeviceClass() {
-  const mobile = isMobileDevice();
-  document.documentElement.classList.toggle('is-mobile-device', mobile);
-  document.documentElement.dataset.device = mobile ? 'mobile' : 'desktop';
-  window.isMobileDeviceMode = mobile;
+  const platform = detectClientPlatform();
+  const isMiniapp = platform === 'miniapp';
+  const isMobileWeb = platform === 'mobile-web';
+  const isDesktopWeb = platform === 'desktop-web';
+  const useLiquidNav = isMiniapp || isMobileWeb;
+
+  const root = document.documentElement;
+  root.dataset.platform = platform;
+  root.dataset.device = useLiquidNav ? 'mobile' : 'desktop';
+  root.classList.toggle('is-miniapp', isMiniapp);
+  root.classList.toggle('is-mobile-web', isMobileWeb);
+  root.classList.toggle('is-desktop-web', isDesktopWeb);
+  root.classList.toggle('is-mobile-device', useLiquidNav);
+  root.classList.toggle('has-liquid-nav', useLiquidNav);
+
+  window.clientPlatform = platform;
+  window.isMobileDeviceMode = useLiquidNav;
+  requestAnimationFrame(() => updateLiquidNavPill(true));
 }
 
 function triggerSwipeHaptic() {
@@ -5218,7 +5813,7 @@ function initMobileSwipeNavigation() {
   if (breakdownModal) {
     attachMobileSwipe(breakdownModal, {
       onSwipeLeft: () => {
-        if (!currentBreakdownContext) return;
+        if (!currentBreakdownContext || currentBreakdownContext.hideSwitcher) return;
         const { teamNum, playerIdx, phaseIdx, count } = currentBreakdownContext;
         if (playerIdx + 1 < count) {
           openMatchPlayerBreakdownModal(teamNum, playerIdx + 1, phaseIdx, 'right');
@@ -5226,7 +5821,7 @@ function initMobileSwipeNavigation() {
         }
       },
       onSwipeRight: () => {
-        if (!currentBreakdownContext) return;
+        if (!currentBreakdownContext || currentBreakdownContext.hideSwitcher) return;
         const { teamNum, playerIdx, phaseIdx } = currentBreakdownContext;
         if (playerIdx > 0) {
           openMatchPlayerBreakdownModal(teamNum, playerIdx - 1, phaseIdx, 'left');
@@ -5312,12 +5907,1316 @@ window.addEventListener('DOMContentLoaded', () => {
   }
   renderSecondaryPosPills();
   renderAdminGoalsBuilder();
+  const modeSel = document.getElementById('admin-lineup-display-mode');
+  if (modeSel) modeSel.value = (adminLineup1 && adminLineup1.displayMode) ? adminLineup1.displayMode : 'tabs';
+  onAdminLineupDisplayModeChange();
   renderAdminAbsences();
   toggleAdminFields();
-  loadSquad().then(() => loadSeasonsConfig());
-  loadMatches();
-  window.fetchNewsPosts();
+  // Мгновенно поднимаем данные из локального кэша и сразу открываем deep-link (< 50ms)
+  hydrateFromLocalCache();
+  handleDeepLinkOnLoad();
+
+  // В фоне подтягиваем свежие данные из Supabase; если нужной записи не было в кэше — откроем сразу по готовности её таблицы
+  loadSquad().then(() => {
+    handleDeepLinkOnLoad();
+    return loadSeasonsConfig();
+  });
+  loadMatches().then(() => handleDeepLinkOnLoad());
+  if (!urlParams.get('news')) {
+    window.fetchNewsPosts();
+  }
 
   requestAnimationFrame(() => updateTabInkBar('.team-header .top-nav-tabs', true));
   initAdminAccessOnLoad();
+  loadAndMaybeShowPopupNews();
 });
+
+/* ==========================================================================
+   ПЛАВНОЕ ЗАКРЫТИЕ ВСЕХ МОДАЛЬНЫХ ОКОН
+   Срабатывает при снятии класса .active — независимо от того, чем закрыли окно.
+   ========================================================================== */
+(function initModalCloseAnimation() {
+  const CLOSE_MS = 210;
+  const timers = new WeakMap();
+
+  function watch(modal) {
+    modal.dataset.wasActive = modal.classList.contains('active') ? '1' : '0';
+    new MutationObserver(() => {
+      const isActive = modal.classList.contains('active');
+      const wasActive = modal.dataset.wasActive === '1';
+
+      if (isActive) {
+        clearTimeout(timers.get(modal));
+        if (modal.classList.contains('closing')) modal.classList.remove('closing');
+        modal.dataset.wasActive = '1';
+        return;
+      }
+
+      if (wasActive) {
+        modal.dataset.wasActive = '0';
+        modal.classList.add('closing');
+        clearTimeout(timers.get(modal));
+        timers.set(modal, setTimeout(() => { if (modal.classList.contains('closing')) modal.classList.remove('closing'); }, CLOSE_MS));
+      }
+    }).observe(modal, { attributes: true, attributeFilter: ['class'] });
+  }
+
+  function start() {
+    document.querySelectorAll('.match-modal').forEach(watch);
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else start();
+})();
+
+/* UI PNG ICONS REGISTRY */
+(function initUiPngIcons() {
+  const UI_PNG_ICONS = {"goal":"data:image/png;base64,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","assist":"data:image/png;base64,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","star":"data:image/png;base64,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","trophy":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAFfElEQVR42u2bS4gdVRCGv+q+M3mYmKcuXCkiiLoQQnxsxMTEBMGViu6ESBYiBHEhKIQo7hVEMQSJCIob3bgwmix0EYOShSEoYiQGRWLAydshzPS9/buYOnjS3tfM9O2+IV3Q9Ny+t8+pqlP11+OcgYYaaqihhq5fssUOIKlVswwdM1OzlFVagCQzM0laBuwClgEqw6Lmw4bP96GZnZKUmFk+cgVIMsDMLJe0Fjhb8yJuM7OD7orzdofWPARPXPCOaz+swt/AmhosIAcSYJY5xtrOZ+qfO6UpQFIaBvQJVpnZuWiMVo0KMOdrDTBrZtPRgmmQRSSDzN19qyPpHkn7gB+BY5KWA9mgMSqg1O8fAyckfSZpq5nljlPJQsObhZcl7ZE0o//oH0kr/Lrgz3JVSx2/b3EeDxe+/8Qxin5K6KedxIFuH/AaMOEr3gaujGFEm3HeZoAO8AzwZaQEG1oBweclvQDsDEDjv28B6yv292ForfOW+jULbAT2enhMhlKAayqXdBPwhmtzwkEuBX4Cdrum0ygi1EVh/reBQxEgT7hFPCVpsy9oOnRqK+ll96Us8rcPJE1Ev10j6VzNGLCpwP/z0fdt5+uLOEQOcoHcreCxSLsGTAEvmlkmaXLcAEDSEnfd94CvXbYQmh+QtM6twHoqwFPcHFgF3O0vh0E+N7OLbiHZGIJgGwiRa38hX1jt8vxP5qRPilw0l5O9kHScDMEX8FQkh3rIM1ABRWHXXQtlp1vA2mFlveqhZ04GXAJ+K6S3j0cg0hpD2RMgdQt4OooQCTAN/FqIGj21knph8U0kfA7cAewys7aZjR0GmFlmZrOSHgSecJ4D/z8Df3YrmZMeRQbA+wFY/MqBNyXtl7TZrUFjZPobJO0BDgBLC/7/rgtuww6W+v0dj6kzhVifeR2wUtLlmvOAbc7r94XvM7//IGlSUtINxHuBYO5g8gpwFJj00Je7VVxyVJ0BznTzrYq6WRlw2j9PO2+ZXy3gPPCsmYWegYZSgP9QZnYZ2A585allGqWakz7wt/45p9peAB7ufomepc7nBHDCu0XH+7XLkj6gIk+MzpnZduA54LhPdGO04p/WUBjlUXIWCrUb/NnvwOvAfWZ21LPDfME9weA3UXPhTuBm4HCk9QPAI26CrYqEnwLuBf5y3jb43MfN7ErICRbSKO0LjF2SDiTdHhVF2QiBrx2B7ZN9+EpHkrWGLlE8aaSEjZJOF1C43eXq9BEw7/FOXJFmknYWhQ981ZKuR0q4xVtR7RFZwBFJ9/da+Vq2xmIlBH+TdBewFXjIKzGi8vRW4LZCmh3+Pg8cK4TVNnAEOAh85/6eDtv2rtoSbFAXVtKrXbAiWMyhYa2tLGqVnI9rjkcl0YormqsNLOnHT/RuXqhMBeSlofooqzpnMi+sXO5dZg2q5yVRtqAL2hi5HqhRQKOARgHXN7VGlQ90Cw7hcMUwBzC6jTGKpmxrBML3ytIy/74zIAyKue24vtnmWCrA+wcdPzu0tJDupi7Y8j5DTPhBB+PqUyhBORfH7phccXUk7WBuO315AWOCUEE59NjduVxQAFHH6SPgpXBGaZxqgNBE3VJBM3R3mdVgWVEgdFw3+WrNRnVAt2vQdne3q+0utK3Mmr9V0uq3vUzN3HyTRbiX0X+/MgtAWQYotkoCvZW+azxVNrZ0oTOSVjsOnK97ExJJOyT9IWlK0tkKMOCSzzMl6a1hehDXOuiNFBSTRfrpw11Ar4ozQTEoPrqYnalWiX36qrqxVugU1QKCQdsnopNiVScmuW+BnawAeLuDoPfh99bo/4clrXcgtNpSYUkbgRUVW0AHOGJm7fD/C7W1wutuxddeDJWVly8EB5r/F2qooYYaWgT9C01vIP7ClK+EAAAAAElFTkSuQmCC","medal":"data:image/png;base64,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","glove":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAE2ElEQVR42u2by4scVRTGf6e6e4IhIY4JSELMwriYTVwkGbIRUSQOmoV/QXDjQoQRhAFBhASycxEDbgIu/AeyiC4GzCjiQgZBUNRAIAZUlCFMHONrdKa76nPhKbwUXT2PevTzQFPTde/crvPdc88597unYCITmUhdIskk2bgq38gA0Rg7kCRFkqbD7yFAoeJ5AA2dibvSJmle0k1J9yR9Jmku+J8QiOnw+zAp3sgoHaX3JF1QdzmbAiZpzoG550DNZ8EZBiD2SnowA8xRSeuSOv5JJG06AF96v2dzALqQ4z9sYGberwckvS3pR0m/SLomaSajXBwolvj1d0n7JC0HwCQBWOuSjvo4zYHzEW7mTUk3uszeqgPzRA8A7kp61M0+vB/2fyaj+LSkB8rSISoS1swsAc4BZ4FNIAEEbACHgNeAP3sMY94/7tXHzCTplKQbwG3glqQ3QydbOwD+8ACnXYnIPwY0/d4pYGoHY3WTdUlHgI8d6IPAMeCSpMs+CVE/AEilk6OAeVtR+Rt4HTjgVia3tA7wqqQZM4t3Gy3KAMB22bZdmQIec8UbPmZqbQ3gkSK/NQwxVj7zltPW7osTrFmsx30bBwAqkwkAEwAmAIw3i9PcYqMTmVkcbD7kmddoAyDJzExALGkvMGVm9zNto7kEUgUlHZH0LnAL+E7SdUlnvC3aQfxu7NYKXRolZZRb/3iwvz8MLPumI5UXgHOSnjOzjyS1tpHrbwBrPdoTYNWvebLm49RiAZGb9yVXfsPTzTQdbQLvSNqzxRY2HfdxYKFLNpf+vR+46Ne8Pgs+TrVRK5j9/ZJWnJxIMiRH7PdOpstA0kVva6teSZ/lqSIMUZSzLPb02JgYcNzMkm34gq3IDraxjGIfJ8/HNEtZAu7cGsB94HMfPO7SPwGuSnrJQ+IisO7OSjU5wXQi7gI3A39SnOPz6+nAxLLLIPx+XtJhSWs5fauSdLld9udtlrbNlBS5eT8PfBDMvGW8t/n1Z3eYqjJcdYkeEXAHOAn8kVpxYR/gyjfNbNE9cCNnKaTmXbfy4VI8DjzpipdKicWSWmZ2Bbjm6zTOcXJJzcqHViBgrnRKLEiDDXjFnU3UxdFYH3eUKRt0oogTjHqQ8YknRqvAef7n8AdN4sq2w043N81sCbjia77DcPCFpREisecHC8BXGX+gkSdE3B/IeYEXgb8yycjoU2IeGhtm9jUw70uhDfw0Npxg4A/eA64DLeCT0tLQQaPEeviDyEPjrx4ew8xstFlhM5OZJWa2ArxcJVGxw6OzemlxzxI3i25FS5JWP84F5Fni9yWeAu925n/ox+lw4uHxU18GUR8ToKXaAQjYoDvANznkSdWzb/xXPLFUJCUuVCLj+4U3goeqKzPs+LO/ZWYrnqOob/W/XiInL22rWtLfWJbUKlokVVqFqKSrXcrhqmCC5RWlDw3MuWWXkthOhTP/YUDh28Acj0uaAmZrSNpmgIfLqiGOylgGvlPcBzxd4QlOSsIeA04UrQ+sokBCwD81hcD2uFeIRIMIgHIodEpmgktNugoDEByp/Qa8H4CQlPzp+ObrNvCFR4BkoF6VkXRI0mKFecC3kmaz7xv1jVHtAcisRwVKpr+Xzaw9sGU6dWRmZb9DZFW/I1i2ExylAq2JTGQA5F9WD3EC9Mx48gAAAABJRU5ErkJggg==","shield":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAFXklEQVR42u2aTahVVRTH//uc+zQhKQsVoklk6ChoYAMJLCSaSVGEo7TComHRpFHOHEQ2zSdJUlCDJpKTSCgpJyIGgR9REGRQiD61qPy49/4atHasdufee/Z999yP51twufftc97ee/3Xf+219tpbWpZlWZZbWcIkBgWCpEIS9ikldUIILGkAgEJSEUJo93he2s/uJMBozNpAaVaPbSuB7cAR4DjwIrAuBcMAm2mly6T9QeAt4Cz/l1+Bg8DjQMuzJgVwmhUvKpReD+w2S7edwh37u5O0A5wG9gCbKlhRTqu1C9fWMkseNMt6uWlKp9K1Z13Xdg04DDwHrE7GbE2UFT0ovsksdzpRLlq6Sz2pYsV5YB7YUsW6sYBRhTyw2ix02CzWz6K50jUgUjCOA68D9ybza41t4QS2mEXO97D2qCWC4QH9zYDfDqxsLA8wiwdJ90jaIekpSZ6KHfsuxpRbdCyBarm2c5KOSPpA0pm6iVWoo3wIAWCNpLOS1sdHkrpjVLpyejaHmFnGtsdCCMeAMoTQ6ddBK2OwtvvE/y2nIJX/N3s0ZgRJf9XtYOCCYdYvQgi/GwNaE7T4IDDmJF01d4igLA6AROZmIBEtc5idC8CNGQCgXcfyuQDE9064hWbaJCp9RtJVc1tuSQbkbKWnfQ3ouhyjruREttoARERPjbGQgs2vrAlCnOM3OXPMZcDFMQEQ4/kxSfMGQrfm2pM1x1bmxG4bE+1LSZclPR9C+BH4TtLbztL9lFvVpAv8LOlagwyI4/wp6QlTfkUIYZ+klxwz6JPW/9BUFTdufS+63dmod3s37PeuuL1NvjcDl+zdbkUNAeCRpMA60jVgRYORoGN9vxpCeB+Yq6ger5W0csBasKqpQkgwBvyUID5MdYeKMhnAvCtsBG9J4GHgSh/2xQLMZleCH3lNX8BRV/ioozwDAIvKf+5KXCEZcx1woU8/EZBLwB3ebUftAjmRo239f2mhrHBbaU/7lqSTknZEheMO1BRZY4WOtfZ+MUCfsslTHQGf1WBAtOoJZ5ED1nYjseQCcF8yRnAL3ydJn/RhwAXgzhwG5AAQJ7TX+Vs/2p8w6wmYs+95e3bd3vvD+WxZMda7NZT3xvjKwCuaYECc1Gt9JhVL30eBu7xPu8Vsv3t/p+87Geflmsp7AD7NCYHD5gLrLBeoisVxIvsrVnMPwofAG54difLPOOW7GYvttsYASELSngEsADjgDlA8CCFdVyrC3YL108mw/heNhL8e+cDdwC9mnU6NuJ6eDlcCUSPc9QKgDWxt1PoVlto1IBr0BSE52iqANbZw1s0x/HuHxqK8s15hZ/zn+rCgLhNywl0a+jp2HLexsdV/AAt2ZuQEHoRW/M4Md5O1fg8WnKzhs/8BIenrlSGUj9a/AmwYq/UrWLC1pt/G50eBJ4FtwMfuWc72OoL1ZppHjPWSVDx7sxD0qOXq5YBqT1FRBAlDFE0uS9ooaUESw16qGhVt9tQsXBb2Xic5y8stmQVJ+0IIF//ZO03wRplzhUOZIWwYian2OWCF3zpP+mJUsFB0LfMqTK60kz3EdFyYqmDB9YaU7wLfW/QppubqnMvm7rc8ftSu4EPs01Nl/Yp8/iHg1BCxfRDtF4BnG9/wjMgVfF5/cwTKX6oqnEw7CKuB9xbhDr6s9sBiE56JuEOS5+dke1H5r11ZrZRm8MJ0Ut4atGfoOrbMu83SbCnfwyVesIuNvVzCH6C8U8WmWQahlZS7qLg5HmV3vwLKUgAhDZNVYa6lpSg9wiRWZd68pJXvESY/Ar4FNtwSyldkjQG4feZX+sUctCyZlX4x5wxalmVZlknJ38DL65f95cFfAAAAAElFTkSuQmCC","stadium":"data:image/png;base64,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","spark":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAFY0lEQVR42u2b34tVVRTHP+vcGccfaKWEIma/UJs0irIM+4WVlg8REdRrvRS9+o8Evgb1EBH10k+QEhNLzdFJJNMygrAsiBgjDW3Guffbg98tp8O9c3/MnXvvzNwFw55zzj777LX2+q713T8u9KUvfenLLBdJWd8K83Tkw+XtkgbnnctKCkklSZ9JWps3ynwa/VWSypIe93WpmXayLnV6XRtcNin6hPV40tfR06Pmvw8k3Twdl00wkvSxrsqIpKxnIZAb/WWSLkna0YrLFgy5WtLfkiqSLkta7/tZL0IgfWsrsAjY0qzLpqAHLIgIAZuBZcAEsBB40PcHHRyjlwyQOpOw+pDLSgNKD0gqRYQiohwR4zbEi4BSVWCn6427ngyLga6TJSuyQNJpY/a8pNXNxAFJSyU9K+l1Safs+hW3V3E2OCXpLddb3lN53xidkDTpTj9XKw7kcvwdknZJel/S72pOxswRdknaImlh0dhZh/H/MDAIXPH1Y3XiQAA3AMPAPcCNTX53ObARuAtY5W93niylEZb0oUdm3OVoo8HK76+R9LKkNyWdrQGBs37+kqThXkp/10n6zZ0tu/ynXhzIBbEo3F8k6R0r/q/LdyUtqtLGQK10m3XQ/e8DVjvqZ0AZWAJsLzC7/2MgohIRk4WIPhQRl4H3cvAJYE9EXJY0lCK/pPD75W4ZIHL4z6e9lL62Fa5rN2RjABP2iFHgIrDAXGDE969Y6Yp5QXczgHF+2G4/WYDBD06P0WJm+cjtnGylnWym8R8RFWAlcHfhm5lH/VbgtuTiLfT9c5d7ImKiFpS6xQRTZ7YDi437/AiV7b47W+hPJWcAAV83CqVOGqAezpMxHm228xFRsbv/BBwDvm+EWnea+pbMvs4UcK9c7pakX01zm5rO5lLsDkmLe0npgRz52WTFyzXoanq2KZGm9H4nGFvWBoWvzbZys7XJiCibib1iV9cUMMmAVyUN598v5P7SVGRpujm62fQTxmG58GyFOftO4/peB0LV+VZ6Xga+cUD7AjgUEWNVaHUAFWeYtpCUejjLqn3UndngKL/NZGdFlWidNRjVi/XGgBPAHuBL4Hje6O5bMnBLpCfqBZhio5LWAA8Az3hVZx0wUFCk4razJr1MfjfBomiQ08BRG2NfRPzSSJ+n6wFLgDuBpzx93QIsLVSbbFHhZgxSKrR9CfgO2G8PORkR56ftAbZiAGuBF4DXgFsK1cZdDsyA0lNJ2cYGGCo8uwC8DbwBfNuoF0wFgUEvON7kkd8K3G/qSptcvhkPiCo090/guNngEeBnYMyUuP1ZwGRjow3ytCP+iiqjpJwxmo0Byhm0qPBFs76vHAdOtOL2DRsgB4cM0BRp72kbZaM5f7uywCXgFHDISh+NiHNV0nLWaiaIFlZ3slp52BuUm4FHHDTXt8ADfgRGgE+A0SqRfloKzyT1LS5ZDUoalrS7sA5QlHR/t+sP1toX6PmDELnFj4HcgsUmK9noXCC1UZrVJz9y84Slks4VZn9tmQ12fTJUZ76uq0VcBPblMkS1RY1R14tOYzrr0ILo/hpBNyl7oFt7+zNtgDTCh80esypLZhXgYE+t5sxQLDhWWBVK5Rmv43flYEMnomzJfOFwYZSveUdEjHf6uE4nDZBwvjdHkfN4P9DzZ3vatDd4vaS/cumv4k3SDXP+tGfK75I+tQEmprMrNNsgAJA5v+8t8IEjnrpmc90AKeAd8v+lOvyAuZoOh+z2knSh2TNCs9kDEgzG7QV4nv+HN1A1HwyQRnmf0+FBL7CUYH4dbl5pFvg8LZ4UnQu0eCSX/2M+/sChN3Zz+9L/kVNf+tKXvvRlXst/2MaEr/Vm4jQAAAAASUVORK5CYII=","swap":"data:image/png;base64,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","bandage":"data:image/png;base64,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","ban":"data:image/png;base64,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","list":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAEuUlEQVR42u2bPYhcVRTHf2dmNnGz5osEYuVXYSHRIjFIRAiIlaZaLMQPkIBWQbDQwhBNqVhokUIRW0FcrSQQkJWARcSYSljQYo2NkJC46weumZ33t5hz8fqcmc28d9/MS/YdGO6bufDuveeej//93zPQyOYWq3oASaXGMDPdtNqV1E7xjrJKnLYFzAK3ARpjvLDrMrPVm84FfMcMeB14CZgrMJaAHvAF8BpwtZYuIclyn47/fkLp5Ky7Qjs/3tQswP1bZpYNMftlYK//1Coxx3VgBjhoZheHWFsb6BWxjk7RXTeznj/vjBRpbrq73e/bY/r+IAnvuFPSsiszC+81s19dSWFeqtQCwiCSngKeBw5Hiozft6Pkzufld1+oRUESYAlYAE6bWbeIEsZZfMt9733VT76WtGdc7GHj+LyZ9SSdAt4Eur7Dyu1I/t1lA5VybV5ani22AF8CT3g8yJIpIDL7fR7ctvjAleOIMaTrwfJJMzsTNixVEGy7/x0FZl3jYVc+B74f4JtBHgR2FQBC5ov6NgS5AbIHeBHYGo3/NHCmqixwj7eZK2UFeM7M1qaIQx4AjvicOsDdG7hMKQV0B+zUnKT1ERagG53MEBe1DXy/t8Eckypg0GQyM1uvNP0MyUhmlg2I+GPFpRabXDa9AjoVnv//d07w/vIHGLP1OirA8nk3jgvx+eGWtAAPSI8BrwCXgbfM7EdJLbcGSZp3XJAVcL8QYK+a2ek6KaDlO7zfoWgw8UclHQDWXDnzwGeJXO0uM3u1VgoAnvGdve5KuA942MwWvf8RR3RrDlmLSM8B2JE6ZYFgmud8coED/A1YchcA+MkVfrtD1yKfbd5eqpML9DwGnJV0AjgOXANOmtkvEav7gcPUA2VjAHA8AKFJoa7A853ys/d1b69J2h2QmbdzIR1WSWdH4y36XP72djHun2QalB9B/4z5g0E8YgIeM6slEHLCxMLzoP663DhVooAosA48AaaadMpDV2ooHLPF/wlSKU+LN+rfk0aCAfIeBlbMbCletCNBK8AO5VmiNTP7K5USOqmu1yRtpU9PHwW6kt42s5Me+DLgDuATYH+JuwIBq5KeBc5PknYalQb3et+xXF8m6f7g95LeSEiBfxXNbeppMOzkPv69ysLh7s7I77d5G6CwCowTrslm6wSFQ2r7CPjZJzdD/1b3fIQEFxzFhSuzzpiftsPgFvBhnYJgCHKXJT0EvABcAT6OGGTM7IKkQ/SZ5axgDDBg1cy+SwWFO4lJyivAOyP6l+lfrNx6adChcLiqJn9d7ZxAitskRe+qHRTWiFscJnZ6a0jRhhRtSNGGFG1I0YYUbUjRhhRtSNHJHocnTopGNckTU4AGfO8FjC9JqQnQEdL2wsj1DeaYVAGdXN3eDLC96pL2IRLcYFfOEjtVKCAs+oIPFALMduCcpEsjiqSqlB3AwZwCLkYpPktWKOmPc8AP9AnOLDr6TlvCfws6wCEnX9IVSjqOb5vZH5JeBj6Niic1hZ3Pl9GZr+W9cRZfJvcek7RSs2Lpd+OC7irL5UPR9L3APPB4hO1twmYffH7BzL6ZWK1iin+D1WVOVtIdWilRWZnL2DqSLY000kgjtZd/ANfHL1QYL6iBAAAAAElFTkSuQmCC","pitch":"data:image/png;base64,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","news":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAEaklEQVR42u2ay4scVRTGf19XJUp8JI5EEEVxExCEgBLxgW587UTFf0A0jAqKO1eCCG4EwaUbN2qQiAqiEHGhqOBrRrMMBjEbN0LUJAbJOF31uZhTUDY9PV2P6arB+qAomO65fe93zz3nO+dcGDBgwIABAwb8X6EqX7Y9AkY9X1MuKW99VNvJTtlV2yPbas0CbEuSbV8D3A9cV8eCtnPN8T4DfCrpRHneTZhUmD22X7R9zv3H2PY7tpeKNdS2ANsjSbnt14Hl+PO4xHgffVoS7xXgXuA84MqWUJx52w8Hs2u283j6irw0V9t+bSv/pS0IyIFjwH2x68VAZ+Mz9cQainlcUUSCeP8OHJB0ZjN/kM5wepntfcChCH3j+Ph94Mn4wbwnpj+KuTwBvBJzE7AfOAh8Ed/J5iJggllNeNpVSad7Gv6+mhIZZobvtMbv7AnPmgJZE9EREcabOLK5hU/8TwZcMiNEtkZAHppAESEuAx4H9s6pDYoJ/yLprSJMlc5n5aNlO405Vd6MtIHF5RFrjwG31rSAO4GnS36nGPOp0tw0g8gR8KGk43UXUZsASWPbj8Xi1yqabeGkloE3JK3YTmxfDHwE3FFhrGds3y7pZJ08JW3od/bFTiQ1xsrjuTwILaLOzUGo5zhOGbAEHABO1pHmTQkYl0JQ3fCVlRziGnAauLbiOL/N4/C2g4A2kqFijETSeduPAi+VJK1m7H4CvC1pZUIALYyAVvP4OArfAQ9Ule2SsoU6we3M5eNobOUD3IYU7x0BRYSpkrI3qVKlPVx8bnvvHFbgja/rzzoCqI8EjGIhh4GXY+GjLXzGyPa7wHPAhR1NgKT10AGvApdW+Ndl4CjweUUx1hoBbuj5NaEL0ghxniN8ZsBu4KImeXQbcTyr+ZSFUAqcA94sKctZTxKL/x74ceE6IMLVUeDZUiWmChLgW+CHGCuLjHDZ9pE5zLlwkKuS/upCCaaSTti+B3ghNL2qpMPA86H+/lOukvRljXR4vGgnmMfEjwOPNCm9T9bqKjZh8iZ+KG3ouR3mW0eRqSiuTBk3q0hip0rQNXfA8zQu5tmEzqRw49ZTO7mDmmSlaTPyN2qDURjxgnuFZSmcdUGAbV8dofCmDgjoVgpHTfAwcFfHKrpTKbwn3heAXQtuk7UihZsqwffYaEdd2dHuJ51J4ajhrdo+BNwwJbFZiBPsUgo77g+cAk51HAo7kcJF9WbU8VWZhUthTZJA94XU2mX6tEbBYz12PWlSi6P9cpqB9ba7w9Na1VfFrq9Bv3oKtvdvEimoc0WmqM9/DdxSuiKzDnwz7bZFD3CQjV5hYZl/AzdK+rXSFZnCrELtHWHjmsw/QcAu4G76jSzm+VksftPOkebIsnaHzLwtdl89uhs0rcbpWPwfMeefI2nK66aa2F6y/Yl3Dn4KgVYc5frd3fLZsf0g8BBwfY+vyn4MfCDpbHHRs5WiQ9PKTUdN1tavyyctNEO2O0NUqcQ+YMCAAQMGDBiwKf4FSyUn8ggAccwAAAAASUVORK5CYII=","folder":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAABq0lEQVR42u2aPU7DQBBG3ySmSEERGmrOQE0HLUdB3IeSCyBRUlIjoKRAHICfiFQgEn8U3kgGESVxbMUh35OsVX4cS29mdzaaBWOMMcYYYzaSmPUFSVmNz8sjIt9o45Ki9RkgKSJCknrACdADNE/GTIs80AEuIuJOUqctmTBLwA7wWuPznoB94B1QRGjVAjqzMhZ4BkbAVxqrXp/AHnCWot9t/TyV1Jf0poJcy/OVxtPJAisp6rzaLiAvSThqKniSuvMKyVaw5nTS1DqXdAC8pPeXXQ8EREQMgPG8N2UrWncE7AL3wEdNAlIC6AE4Ay5T9RlGxKhqFegDj0B/yTI4NWINih6k3z+OiGtJ3YgYtyEDyvKbKIOT/UU/jVttmwILbcUrMCmv49J0q7wPWPf/ObHsRujfYwEWYAEWYAEWYAEWYAEWYAEWYAEWYAEWYAEWYAEWYAEWYAGbQzZnry2naDE13dCkxqarSq8rCwhge80zJVv4w9LhpSFwSNFhFcUBp6PSfdHCyN8AVxTnkgBuf3WNzaInRbt/9PRFuxd2/TqdKofaGGOMMcb85BtY4oRgfgoe9gAAAABJRU5ErkJggg==","settings":"data:image/png;base64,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","key":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAETklEQVR42u2ZPYgdVRTH/+fNe6wSsoSNHyCGWGiKKEgKNSIqKsHCxk4QFF21UCxE0lgpdkLAwkb8WEEEKzsbgx8YBTVEI6JhUbERC4PZ7KKFu+/N/CxyLhzHeR/z9oPsev9wmXnzzr13zrn/e865Z6SMjIyMjIyMjIyMjIyMjIz/G2w9nQGT1GkYB0mVmbEjrQYYUEwgVwCdHcUAoDCz0u+7kg5Jul7SfhdZlnRa0mkz+zP12RGMSKsJXAm8AJxhOH4FXgduqG2Z7U154HHg96BoBQyAfmhl+H8VeBnoRSNuV+VfDYrVFa28xd/98PtzYG7bGaFB+X5QNK1+2aB4lFnz+5PALqCzLbZDUH7eFVirKRaxDJyvPYuGSUZYiGNf7NQ34DJXrgwKVYENC8A9wOXAHHAz8HzwE2Vt2wDcddEbwUOcXJn48mmvnwNuG9H/Kqd8NMLA+34MdIEZv25WK9bLgBngJ3/pMlxXgVtdrucJT2JMJ3j8OeDn0C/6iH1bGbpbJUJAx8wq4JCkUy5nkkpJhaS3zGwe6JlZf8gYPTPrAw9Jejv0rTx9fl/S1z7uRidIaY7PzOwjwFolYYH+jwXqElhwu690MYEPmQX+GOI4twIPjPI34+LxNeFwg8uvSFo0s8ot3UytCxY3SX9J+iGsTEIpabCJ7W9/56eCDv9BdxwZhtCrP/Fh48JWWmv4q9iCc87Y7TXOAEu1AZE0K2k/sOKMKEcclQEukXSgwedULRXqDFkgagrXsTLK33XGrPypmlzlRrvfKT5qC3Vc5rCkq4NjinO3acNWuTOkJpHw5jRRwMwMYI+kRUlXNDDjoJmd9ZA3SF42FElkZiXwqaQ7QhRIxn1S0o8uW414PyTtlvSOX6M/+lbSsy77iKSHG6LNnWZ2Ih7j26bBb9QSoTLk9Xtj6KzHXOC1Wp+UTZ5pm5R54hXPHwDHg8xzQ97z7mmjQFqpY25VC5avJN0k6QvgUWCvmVXu8HYBR4APJT1Ro366fykkWsWIlrK5PUPYmpKwQtKlLRz5eCfoyhRmtgi8IukZ9/69YITrJC1IWgK+d0NdK2lfCHVFuO9K+krSu67Q2qgEJWzFYdQlVKfKDTVAWjGn9VF3ZocbjICkOd/n/yqKBuUHPtd5SQ+a2ZpnmxuZAfbcyImtlV+7bUNLPZlJytwn6WTDRMmxpWdVeF4F5Zck3Wtmv6RUu21aP+bZWZ9zxq89f4/lSZgwaS1w1ut81I64fXdMg1Aeq2rVoANtj8CpaOKHquUw9qrfnwjV5x5wzE+aH/h1fsMqUHEQd3LHayWvJnznxZTeNOf/cJ7YDfzWMP57660r2BQfQizRFzgo6YikG2tl8W8kfSLpyyA7De3jyfQWSS86vU3SOUlPey6SnGVRo7q1iv1tcoRJa3ptZLfjp7GUhjbl5Bv6ecznsto8O/fzW0ZGRkZGRkZGRkZGRkZGRkZGRsam4B/8Uigsgx2hRQAAAABJRU5ErkJggg==","logout":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAEG0lEQVR42u2bvYtcVRjGf8+d2bCxiLuronZisFiLiEVEEGEhRbDxD9DaIDZqJYgItoJoq2JjI6RXErGIoCB+YBCJRbSOze6iCSHJzr2PRd4rh3HY2blfc8eZBw5nlt2995znnPf7HVhhhRVWWGF5oVn/wbYaX4TkhWDL9qCt57ZBbKM3wLYkOUg4AbjKDUofGfMdSTfTd/SKgPJkYvNvAS8AD9bcfErCDeBL4A1Je7YzSUWfrn0W4yO3i+9t3x/vUq9k3vabscjbtnPbRcx1RxHjdjz/Ykn63EUgOYV14Ffgkfi5rcXlMZ+SdKUrURhOM0+2jwP3xcadyO7fQBEkugLxBu4BSstSPuth4EpDOqYeAclm8+SzgL+AJ2Ougiw2fAk4NeF3nWFYUVQM7Eq6XlPHvAc8mpy+gN/HzGQvCJiEtdATqrpYSZ8e8rui7wQ4dERlVzaszPjtyrt0hobMEZLyeZv6jAWCbTXtIywUAZIsqWgyKMsW5eRj3rC9LSm3PVy6GxA662vb5ySNmgijF42AO+Gaf2j7bUl5WKJsWQgYBAkG3okIdVhHLywaAeWaFUS8BFyyvVVVLywiAf96ohGjPAN8Z/t06IW1XjpCIadVCb/rcv53vQNgBDwGXLT9sqTz8S7X8igT07Npey8SFnnMe7Y328oST1nXbqyhSLJJo+Tza2kma+43oExs2N4BdiLyq3oT1iOHMB6hDkIxFsD7th+XdK6MNyq53E3dgFIx2X7X3eAg5gu2N6atsUsleCPk9VbMVcdRbvUIOBtO085hecas4xT8oIExi3XbBk4elv8cduzEKMxXmxjFvq4Bz0v6MfRQPm8CbgL7YbsHFZOoGXerUpqy+d+AM5KuTVOCOkIpbBP4A9hMNPg+cFLS/lHLWbbXgeM1S2r3Aj8DG2PPcULQeeBVSX8exQIMO4zlb4UCrGNSRxPyj2VCNQM+kPR6Yn7zPnmCqqlAPUF/5Ik3+IqkjyMo8lGTql3eANcgryzSeEze14C9UHbfRmQ4YgmCoSI2/wPwdGx+MOvmF5EAJ4r4AnBW0tU4+XxZ8gFbwCeSngsrlFU5+V7UBSrgGPCipM9K17a1ClJfw+Gm37lwIhDKzktLQNPltOG8+48muMXFMhVHiz5UWiqLT3mCYx7aLK7tExHYpLg8S5DVRT1uM0lEllZg1/axBt7xzYSU1pk2u1Kr3AAlyrKU1xPAVxGd1cF2eHZuoPO0NQIOIowtkgUOgWdpvk0uA67ThwaJsi84GqE+j789GFtw3eGE5AFwFbgc8p/3piPD9gPRyuoGu0TTUeqV0113is6iDLdsfzFWhWkKv9h+ah6b1yzVnfi8DTxEs/WCn6J61K9O8QnioJa9woX4ykzWgrkqFuZrMyussMIKK/yP8A834L58IbkeRQAAAABJRU5ErkJggg==","user":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAEDklEQVR42u2bz4scRRTHP69nD4pk10RQ40X0EHQNxkAwYCAHY/APyIq3CILkKuLdXMVDriGB3CV4yykeRBAiIWRxiV4UxAT1mh8mbrIz/fWwr6QsZt2emere7kl/odlZdqamv9+qV/3e+9ZCjx49evR4fGFNf6EkA4ox3y2gNDPNpdKSTNKgwvsGkoq5WgGSBmY28tcLwEHgNeBFf8ttYBVYNbN76We6PvMD//mspNOSftLWuCXpvKT9/pnCQ6bz5N+V9HtEtJQ0lLQRXaPo7w8lfdxpEXypI+mjiFhKNEXp7yn993NhrE6JEM38B05kuA3xcUI88tdn4zG7QL7wn29Iuu/EJyEfI4jwYWdE8JgtJH0bzf60COLd9k3UcodCUcPjrgQOAUeBETCY8f5KYAk46UnSoLUCRHnF+1F2l2NMAe/5xlq2WYDSl+jhjIlWSJtfBXabWZkzDIqcqa4v/yVgX8bxzWf9KRch630XNaXXCzWMW+SO/zoFqCtpKVo7oJnJY/Mu8GvGTVAu6APgl4zj1qJoYWZDYC3U9xkFuAX8Ge01rQ0BgIsZQyGQvWRmj+rYB3I3PUzSk5J+jrK5aRGqxqGk5TjV7kIhdCLK58sZa4EzXSuIgghnovq+nJL8ldAm60xJ7GEQ+gHnoqJoWLEACuSvStpTRxHUlAihNP4sIRm6QMPo2khWyZeS9nQi7iuKcEzSZSf6f1gL9X8T5HeiK7wMHAcO8N+u8HXgG+D7uOCZG5/ANzKbZBNlHnwBJ21J0qW05+9LfRCluY04RVZzb9DGmRs+w4sRWQPWzezvrVZDXSaJ1U3cH4f7gDc97l8H9gLPJx+958XOb8APwBXghpk9iD3F1rpFqfcn6RV3gn6ssPNvhZueR7yVNl1bmfn56/2SLkhaT8gMo2f/yJ/58TVK3KI0c7ws6fhObJRV094XnPjDhPRohlogiFImQhxuhW2WeH9/JMRL5UXsLm1E3qE1HhJJhncqSXFzEx8nxL/eYVRzWKPGp4twdkrvb1aU0cb6naRnGguHSPHTDc76diXz1424yFHMr2RoduQWYaqmiU2Y4Ah4CbgGPL1TB63GYMimF7FiZl9NcrymmKzzbQI+B3Z7s7ItTYowOV9IWtqcr2qhUExSzkp6G1hhdte3DgFGvjo/8bZ5UUdb/NOcpkRmhErylKRdPmE2swBuRIwk7QWO1Own5LDRn2PzbEKl+ywqKot3cRZbFvtsYaKs5HSGwpJ/J7cvV6N5ekTSE1WsuYVqe6AMeDnp1rS2++ZhsMvM1j2ENdUKSA49LEfev7X0CqdJFv1+t+U4yUGGO3Tj9HsZ5QV5MkEPgcVoYGt5CAD85VZ9j1y1QKe8ubn9x4sePXr06NGjRzb8A4keh5IUoJGUAAAAAElFTkSuQmCC","calendar":"data:image/png;base64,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","edit":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAClklEQVR42u2az2rVQBjFzzcJFVd6BRXtA7hyI/cKogvBN/AV1L6CL+FeqBt9AffdKmoVhfqnKN269m6Eom3uHBd+wWFIbJKmMDOZA2WSdErzO9+fSYYAWVlZWVlZWaGLpJA0k4V3js3U4I2Ol0le0+NyavAzkjsk90nOJ2GCB/+O/7QkuUjahBb4Q5Kr5E1w4M948LXSNcGBv0RytwF+dBNMSPAiYkmuAzgP4O0R920BzABskVyISBVtJjiRP11HVM83/5MFaZSDA3+R5CPnqa9M3gSv228ryOMaImkTWpa6XzpujmSCiW2dJ8mDEUz4QfJOkC9QR8DTO+9rgnWub+j8Ijb4oSZYkpUe3w+uBHrC9zXBhX8QXBMcCN/HhINU4fuYcC9V+DYTirrLk7wde8MbaoIJcqvshODp1ftTzYLiOJEvT/CtbgZgC8ACQDXS/6LzBvtRzyEidgqRb1rqJpP2Sa/zGT7DZ/gMHxW86M+5ycHX0Sd5iuSrScLrONcbrWKHNwPn39LHUI70eGsBFAA2ROQJyVJEqhA3Mwsdn4+UAeGnfUMDXCP51duFnQR8Xf9XSP5WgOjhzYC5NwCsad2mXfMt9f/sGMtfXGnfUP8FyQ8D6z9ueB3XSf50gNKH99L/bsflz2qGHHrf9gQH3/VG6g8V504ja2ps1LmFjm6TDbLhdTXAahlcd66tnE1Ko9Du7/YAbAP4DOCliLwnWYTW7csu9a+7vGcBXNVI+3+3D+ALgNcAPuHv9z17LqzuFq9CK++y4/q/AnATwAW9tgSwA+CFQn8Tke8tvUMA2GC2rgcYQGfuQwBvAOyKyLJhpajLwAJgiBFva25DH41N/VYYaoRHM8CJMDWliaysrKysrKysiPUHLagIFH5IndcAAAAASUVORK5CYII=","trash":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAD+ElEQVR42u2bvW7UQBDHf7PnQIKA8KGUVBRQIYUeIUTBKyBKeAOgjUTFU1BQ0BBqJAroQECRdAgRIUGBoCCAkiAicnceisxG1il3Z3vX9h3xSFbuJvaO97/zvXvQUksttXSASaoWoKoCdEo+nopIOrXo2uRDx3BTqQGqKiKiqnoMuAXM55SpdqXAsois+bGmauVV1anqKVV9q+VpXVUv+vGmCYDE/t6xiWyrarfAxPv2jKrqUxurU8W7JhVjMW+qnAAO+Grfx9ECMGOmcCRjGpMBQA7nJnZPajYvNoF1oD/GJylwwgCQXXEqmTGHP1zCTyQlJt8Rkf6Y27p2by8zqQS4UECUl6E2sX6eiFE0bCYlPHtfVeeAWZuYjFjJF8BtW1EtoMZea/rAE1U9aSaUDokaHqiNysKgR1dVbwL3zDbdmLF3gOMGVqlECPgOHMoROlPgkQEuURMo74FV9apOPi0ViRquoKZcNaR3Mio97grGP+fVM5O5ViRqFHWCfw00zRnO6qTUIkcvug+wLEyB88Ar4OQE52HXReRxzmhVygkuAkvm3DoBlV40F2VhNwUeiMhymXBYW3VXQxruKq0GTUDHHM4V4LKh7xqweQd8Bh5635RH7WMWO/cnIOy9CekbJAF2B/AcuGvf69aAnr3/s0xIT+uuBsVCTxMmQKbKrL0c9hqwaSvRyXn/oN8pyt/Pf/0MAcAFArBmIMiYzEsyVwh/PwBWQ/oFoSbQyTFGD9iyzzPA0ZL8YXSoCQ3wOUEX2BiyAj4cvQbO2nUj8/8i/HSIBvRGyK9OA6zb60RkS1U/AGdGvEBXRH4ZaBsB/EETFJv8WpMmQI5aP9vKSgL4w9Q/acQEMk7oYx6NsbaWhvD3ccJfgD8hKXpMAOrcuNgDQES2rQOkdQPgaa7B2mc2dAAXYRVW6tpo3Uf2aqjsGBqw3gAA0WTHAODwQTeBD5a5SY2OUAbMT5sEwBdEdZqAl/WjSQ3IvkyfZnqB0hgAPh22dPTdiJy9iolHkxusAZaANBEBomiemxRbLOt7QjvVsQBYrTEd3os+IrIVkgYTsY8324AJRMk/3KRkZE3JTCKp46h6QDJb1S6AH70OiHlIapQJdP1ujar+DuBXUoXG0oAvwPbAsRm/MguqesU+L2aeLcKXqvoQEvE06CfgdKwMjfF7gpdE5GXebfCqTWBUb26wteVK8iuJPC40C7REZFR3VkyOG3R2BfnZ/H/LqtBgE4hSDIlIcH++oNl2Y8mLeVR2xnLzfg0VoMR69ySSGaXAe3YPS9RxZOYbsBnjKEwSMTd/BZwzDagKBD/2ioj0puoIPf/7b4b8ie7aXnyaf0vUUksttdTShNA/zdKH3tvNHJYAAAAASUVORK5CYII=","plus":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAACj0lEQVR42u2bTYoUQRCFX1TXRtAZx63ulPEALjyBzF0EVx5gPIBLwQsIIt5DXAjunAuIKPgDg4wy01Wfi4kaimZ+MrO72urueJBUd9GZlfEqIiviZbUUCAQCgcDGwv7nxYGz65sZG8M6MOkb353bFOOr3ucdb9VGGQ/sAe+AH8B34BPwBLC1JaNzceARF2N/bcMBqIAa+ODGHgOtt6m3I+DO7AI5JKplrfZm1kraknTPT9f+FDJJEz9ek3R/mXNbdrwhqbniN80yJ1SNMPewdSdgVAgCgoAgIAgIAoKAIGBzUc+r5KRmf0Bqlmc+vpUURLnKUl1Q0rYF8hXe/yTht1Mff1padptZs3ACgKobGNhxo3Lv0HZCn20fv5LUZhBskg5zjE8uPNz4FtiTtO8lq2VeBzdq64q+vyWd9PrkeNk3SS8lvTiNBmu1JCVnbEhWlixRx6skvZf0wO9OreHK4Xnk8e6OH0vaNbPPLsZQ9BjsKTk3JN09R8kpaSkElbZsZalahQ2UQuXJ5k6EzAx/Fh9J+qVTuaodueHd/L6khFSKB1Rm9lfSc3exSY+IkpYSx6UND9G3kg48J2gXJWkb8Aw4HPHqPwVeA7d8vraw2O5WU+C2pN2ClR9fTF/5cTZOu+9PJX3seVoOvprZQX++g+zuzNG/9u0wfEOkj8aPDxfhrYPUAmbWeF5ghR5wM6HvdSe6xAPIjfm6oNpqC3eGAFIMap1o5eb1oQcEAUFAEBAEBAFBQBAQBIycADScJDZ6AjrZ6jLj67UkwCu0P5J+nqMsZSs5WuEXJR/PCBhNrxR+40LGer43fImylK3krOzr8hcoS8MqOWMNh3mUnJX/w8SMssRC1NtAIBAIBAI5+Afo7k35uNwgtgAAAABJRU5ErkJggg==","lock":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAEpUlEQVR42u1bTYgcRRT+vu6ZRRc0CfHgCh5ETcRDYEWyrIIg6CEIevCUS0QRFm8ac5Ogd4m5GMhBxIPgQYPkJIboQRBEkEB0RREUFD3kYIxuEtmZ7s/DvoKi6NnZnq2t6h3nQTEzdPfrel+99+r91AAzmtGMZvQ/JqZ+oSQCKBreLQAiWU8lAJJKACBZjbnPgVOT1K4HwFacbmUl3QZg0cZem8MAwNcAvif5uw9Gao3YkVW3709KelfSbxpN1ySdl3RMUj/ksSuFl3SXpA8CQStJg2BUwT1fSVryzGJXCd+zz0cl/REIXXtC1t5wv4d2n+xzxee5m1b+2UAQbQKETPBh8NtpxaldAYJTVUmHJP3pragvlE9XbQwbtMJ9d+A912mfIImSCklzki41COyE+lbSCUmHJe2z8aCk5yV92nB/ZeO6pHs76xM81X8tUHtfC05LmhvD50XbDSoPBPf8BQO56Nzquz1e0hWbeBVM/hVPU3omCD3N6XkgLns+IARhqXOm4E38qWCy7vMju953YG3Ca84+Xw54OMf5ZuccogfAew3q/6+kA1u1XU8jSkk/Bn5Akn4wPxMlio1lS7WtyCGPb2Vh7iqAn7Ya1lr8X1jO8Injb7wE4G4ACyQVwxcUMezfJn07gHu8HMMlMhedUO3YigAuePN0POcB3Bcrl4npTeUJ7dN+7/rWs7QN0O4Y8Wy0BKlIkGkenACA7TzbGQAcrWd6tjMAEB2uV/RiFj3GXW+xdXEMT8baBnsRkp+C5FDSYNRt5tCqFqwHxn/UM0PbBktJY8tsOwKApNJeXFsgtH/EivUl7Qu2xnFUGmDzI67vkTRP8kYwlzQ25oIaSQcBnADwCIAFAHsa/MoQwD8tAXD33grglobtdg3AVQDfADhD8jMvHkkW9r5gWVsX6LQLoVMJ/4T38kGQtTVRvY2xGT+/fPb6JFki26a8ppaXANxvEVnutNQ5WAFYJLnappzeRmUKs7FlAAfshWWHult9AEfbylVM8KJlE77uWItPAA63zRUmcRr9HD3FLYLQTxEHxNpqam+lGMmclCUUnlD4ItDAOlFukh0AJ+jPAM4D+BvAEbNfpTavIpPw7wN4iORxkm+QXALwqmuLTysArq73C4AVktesSty3WP4tAB979cSpBeAcyRuS+iQHJAeW3hYA3kltjzk6LGsWVarBe19PfXKlyAD2kab6gIWuz8QuenYNgBrAkqTjLnGxuL2S9BiAl1KH2L0MJjcEcArAOsm3DYiHAVy0SE7TagJhxLbg/d5rwlfTHgf4cft6UDVSjhwjZ4e19IoXZcuS2VQAcNMVMiWt5ZpEL2MB4wFJj9v3xVxHd3Okw07tj9mI2QlKkg6XkWw17CbHcMjlTgLgJnvZVooRTIGRW/OrQdAVdRusLYb/AhtNCXSwLniurSkULQ8sFCSvADhp6ubKWkK+gGrdNPlDkp+3bZNx0p6gpLMAVnbi1MYEJvQlgKcB/OU1Y5MciT0q6XJwFjgl/SrppHe0nskOIHgN0gIbR1nuTF1XAPAdyZvBYa08f4hAxjOK2zkswYinQ3I0S+rkqz6jGc1oRtNE/wHvrSQnSTuoiQAAAABJRU5ErkJggg==","unlock":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAERUlEQVR42u2bv6scVRTHv2d29oFF1JBGrRQxAQshFnk+BW20CIoW2qRRFOEhNhrTSYj/QEwlWIhaKBYaJJUIaqEIIsRA9FkqKFqkMMaYqG935mPhuXC5zMt7s86v3bcHLrO7M9y553vOPT/vSkta0pJ2M1nXLwRMUlbxbiRhZuVCAgCMJMnMim2eC+CUZsbcA+AStyBZYI+kgz5u9DVMJH0t6Xsz+yUGo2uNaEXq/vkh4E3gZ7amS8AZ4ElgnM4xl8wDtwDvJYwWwCQZRfLMV8BqtC3mivncr/cBvyZMlxGTZTTC96k/h1/X4znnSfKPJ4xwDSBwxqfJ96AVJ+cChKCqwF3Ab5FEY6ZiuuhjWqEV4XMA76lB2wTAgAxYAc5VMByY+hY4BhwC9vq4E3ga+Lji+cLHFeD2wdqESPVfTtQ+1oJTwMo28zzr3qCIQAhzfTRIANzXC9gDXPCFF4kWvBhpSu7aYpHm5BGIa5FNSO3FA4PbCtHCH06YDtcP/P44gHWNuVb8+kJiLzaAE8CtAbghAvB2hfr/DezfqepGGjECvgDeAu4ZtAeI1PqbyHAF6Z8NTM3qVWKgm5Z83gTzZgZwvaTbohwjxPCf+P1R9NvOEhWzMtrr5XaJVC8ApOlsxe/7ovuzgFu0qb1ZB5nmgVkB6CId7sKfbg45es0Wseo0NAAGTXmTVZ/t7jftwpqwEXkD2V9mZlNgstVjvtCirzpjKwAAI39x8NX7ttCCMbDX7zVh1cMcm2Z2NVlLNwYqFCuBA5KOSbpX0s2SbqiwK1NJlxsEINBlSWclvWZmn4aArMu4/xlPW4dAp2YNt2dl/sHo5ZMkd6+isqUxiRKvE7OkyVY355d0naRzku7w2L7vvDwYWCQdNLONOv2EOiqT+R5bk7TfXzgaUHtvLOlIXb6yGV605syXA+txIulQyBzbjATHAw1vzdfWehzQlKspI0lZQ9uJPusBdZnPEg0s+8hN8h6Z/0HSGUl/SDrs+5eut1fWE/PvSLrbzI6a2StmtirppaSUtnAAlM7gj5LWzeySl8nHHsu/KulDX1OxyACcNrOrwNjMJmY28VQ5k/TGbiiI/OlRJRXW+0rXVaSsB7APe0RJ1A7LPXR9rG4gM28AlJJWgaNmVpjZ1K//APdLeq7rEDvvYcuVkk4Ca5Le9bz+EUnPeyTXqSvMeyrEIukJH2kkZ4seCAUjVyRttFEfOUafHdfREMrzu74vsASgx3RYLZXHWgdgNGAQRm0CEJg+79baBiZ5JG20WRMsPYb/XNLFrkPWHbrW03W3QlazEZmZ2QVJx13dQlmLHiW/6e78fTP7rG6bzGbtCQKvS1pP0t2uJR7W/6WkRyX9HjVjOzkTfAQ4nxyG7pJ+Ao5H/y2wzk5vRA3STP+dA7qp67qCpO/M7K/4tFpv/wjp85Dm/zl4YQ2eDunDLZadS31JS1rSkhaJ/gUjWw/OUkhVHgAAAABJRU5ErkJggg==","chart":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAACrUlEQVR42u2asWoVURCGv9ndBIWoEUwKfQVBMVjZaCOIvY1YaOMLiI0+gJ2Fj2BhYyNI8A1srMRGBAsLwSJC7JLcu7/NLFyWu3vPTdY1u5kfDnu5ezjM/Duz55+zA4FAIBAInFjYEI2W1Gi3mWnUT0xSfpT7Y4mA08ApQO5Ddd01s1KSjS4SJJmkTNJzST8k7Uj67WPHx2dJ93x+Nrqwl/RMabh1mHQ4zk/eJJ2R9EvSxEc5Z+z59X0qAcUgtiozSVoBVoF8JufryP3/tYq/RWsPKU8ElIlzp6mLZiPVLTZWAjrHiSegOE5S9n+Il6JnxzNATY76tlX2SUTR51M3s9J/n6/JWJyY3VFGgKTMNfo14AWwVXtbC5i6gHkK7PSVEkVP+S5Jm8AHYKNl+kPgEnAnVcgMYRfI/Uk+cOf33bF54wC4DWx5xORjegmuu5NZi1CpZO7ZMeqASaJCs2Wk7JAIMI7hQU1I4SAgCIhiaFlR07Y3T4d2GlssK2d9O1uk+TUqAqpCRtIGcB84N7NdlX79Drwxs8mQSCiWKGSuANvAxZbpjyXdBf4MhYQsMQIK4JU7v+dpUB/7wA3giTueDT4CZkJ/HbjqOn21QalNPR1u9lXJ9bkNVpWaJay3P1Yd0PmRdAihICAICAKCgCAgCAgCgoAgIAgYBAFdVHdKnGP/0IZDV4P5gi828vu2oFBqc6Js+TLUlQ3pBHh7Wg7sAu9mDChrY+r3cuB1rSqsOrveuoErDWtM/HziG/DJD2DLjmzopFHxgqTtlu7MPUkvvZ01m9MZgqRH3uzYhC+SrtdbXbuwobPa3Q1cm5OzP83sa8LZ4iZweU4qTIGPZnaw6DzxsDZ0EgkJPUBHamVvW6MLG7qIgCYnVPUAJXxcaTIyqUHqqDYEAoFAIBAA4C/dTka/9Jbb0AAAAABJRU5ErkJggg==","flag":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAADG0lEQVR42u2bP2sUURTFf3dm1liYNJJeEAw2FmKTQu3tLPzTWQgi6AdIa6dYiCC2tlaCpSIptbAQC79AiJUR1yxKwJ05FrmDmzWzO7szzs6678Dwkp0d3nvn3XvfufftQEBAQMACwyZ9QFIERAMfpWamhWBLki2sBUgyM5OkU8AVt4Jd4JmZ7bpl2DRWVdf6mFn6r1Y+kmSSTkva0UG8lbTSBuvIxznJM0nJ70Vm1pd0DTgO7PmzGbAOrJnZe0mXgTPTxpdp5uxtH9g0s3eD1lonAcOdJn7JOz8n6SFwccYW8By4BfyQRBkSkopxI/f5R8ASkA6syjBpRfeGx1PFcq4DX83srqTY+6ydgGHEfqXeFqHTgDv0gZuS7pvZdhlXSGrsfNTk94DH3hZZlYAbwAn/26awzAg4CqwB2/5/2gQBNoIYA36a2UYJH153ArIxhI5DWvcuUJkgSavAt4HVPrDL+KSPNK1vmiIAoO9b6V9+KSkys0xS45I6WvRkaOEJSFo2Hg1dtWSwbSEgyhOmQ3w98o9yIZT8bxYgoGdmWcH9zINh13eK7BD3zHeP5TrHnTSUbq8AbyT1R2iFHnC7hFh6CZwvoTxbZQGJD3rkNumC6fsYsfRrXmNAOkYtdoHY8/lRYmlug2A8hoDYqzo6LJXVvoKqXSsFIRSEULsQeyGjSCvYPMeAMlqhO6Kym877LjAOHeCSpN6YXWC1hCRuPB1WBdPMn1t2kVNH/Gq8IGLeaVTRR7MShdOiPvJJ7wAfPV5kTRDQZ7/+dmJQ11es85fJGIt0xj0z60qKy5wUJTWYfgTcAS54e2xGMeQz8MDMnniFKW3CBXICema2IekpcHIGk0+BD2bW85Jb1nQM6LjJbQFbMzwZiic9IE3qPJmV1KkYA6ogm+Z0OGnDIEIuEAgIBAQCAgGBgEBAICAQEAgIBAQCAgGBgHYTUPQrUC0KAUv8+dlrflkLT5hqJyBf4U2f8BL7VdgO8AX4VLYMzRy/LRJ5e1XSK0mvJb2QdHbwPov4ysw8v0ozzUtT8dBxmCYpQwcEBAQEtAi/AcZUafXUH2+WAAAAAElFTkSuQmCC","miss":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAFQklEQVR42u2av2/bRhTH37s7yZDtWJYDB0WWInOHAkm0FEYli6SlZNfcobXRzv0DGP0THZwx3Yz8AW5kJUo7JegPtAUCBOhgoDWa2I4kxxYl8+5eFykQHCcWJR7ZovyOgsTj96PHd+SXDyBRokSJEiVKlGhCEQDGuXac678xT67L/k/gYdT0n5Z1OWoIw7V+LxTmXQAWeSVQoSAAAA5LpS97lcpfe6urN0Y/j8J8q1BYPHGcX1u2fQ8AgKpVHgmEN+Zte/20XCavXCbPcQ73LStvGsLQ/O7KSu614zxRlQpRpUIdy9qcFAILah6bTXlo2+tZITa7SumuUpIQl+Y4396zrDw2m9IEBHJdhrWa3l1ZyV3OZLbnOM+3pZQtKeXCzMx6x7I2cWtLQbXKgkDAIE0HAWho/kRKJQEYB0BFpDKccwBotZUqX93ZeTqEZcL8LOf5lpSSAYjBuclcOi2O+v272Z2djdHzDQUAuS579OgR+ziVWp/j/BtPKa0AkI38XhPpDOcsbAgXmR/5g2QulRJHvr/Z8/2vrxSLXajV6CIIOO5286JUujLL2PMZzheOlZIcQJw9ctgQxjUPAKABSADIhXQ6ddDrlZYbjYdUrXLc2lJT9QAEIHBd/KDReNEnspXWrzKMCU301oEZIvOU0gCQW5yyJ0xgXs8KkTrs9b5YbjQekuuyi8wH6wGDE9q3rPwc59sAkPOU0gzxLYjTVsIk5ueE4B0pNy7X63fH+ecDAxjdBfYsK79oCMLU5gNecoG2wWE5X93ZedpWqgwArQznTBPpMC6HqM0HBmASQhzmJwJgAkJc5gP3ABM9AYpFHZf5qQGEAWF4bx+H+VAATAoBAVrK91dfed7zpUuXHs9yfjNq86EBmATCvBCsK+UeIf69KMT1lu8rhsijNB8qgAkgUJoxTCHCybu+Y9h86ACCQiAAAiLCmMwbARAUwnmKyrwxAGch5Dj/jiEuHktJDBEvePokgYjznEPLsHmjAEYhvCyVrs8LcV8RfegTAb5jXQIgBkAznHueUl8t1ev3TJqf+E5wbBWLGgCg1+0+U0QHAhGA6P0BBSKS1v1j3/85ioCXmQww39zhLSx8P8f5za5S5za8kXJEqTUA4tLyzMwP+wYzRqMAzt7bZxi7MdjnL1yPIaKnlCaArOmg1cw2GODBhgZ53Xk9wVTGaLQCApoHBECBiPqcvhBmvBYJgMCPtIhEAFoRHWc4x7BClVgATPQ8zzlyrT8jgE8AoB1mshQpgEnDjLaUG9lG49ulev23E6XWwo7XIgEQRpJDhYJYNpQxGgUQVoxlOmg1AiDsDC9OCCxu83FDYP8G83FCCPJ6nCFAJOnt1GlzgFdjLMBsgP7DtrNRpLeTVkKO8+391dUbuLWlxp1ZGu/1OBF0yuUcav14XoiP2hGlt0ErIc0YY4ier/Wn2Xr9R3BdxFpNT98D7txBj6hPiD8xxHOpGXlpEaASEFFnOAcgeka+fwAAALVaSBMiI+MmHcfZXEil1lunpxIHVWA6w7uoEjSAzAkhuko93T89XbvWbLbHHZEZ9zohAkCqVnn2wYONo37/bi6dFgQgI4mu31MJo+YPPa98rdlsk+uyccxPNpparXIAgI5lbdKtW9RxnFO/UqFD2143PiY3OPaeZeW7a2uvXjsOyXKZjh3nye7KSi6Sgc2zENTt23RQKn0e2aDkYI19277ZXVvrHtn2L5GZPzukTACsZVnF4ZAiRKSHAwgvS6Xru7Z9Na555bcmOONaM7bB6dHLIS7wsU+NJ0qUKFGiRIn+s/oHA2pungiXFgwAAAAASUVORK5CYII=","warn":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAIOklEQVR42u2bXYxUZxnH///nPV+zAuvCzAKG+lG6bqS2GqmmlqSsMdJEkyamLlCJqdGkVRFwlyLJmro7IWijobRcVBOvmjSx7sYb441VY2nU2piaVAIq1SZcEUqBdik7M+ec9328OLOwC7vsfKN0nmQuZpKZ877v8/U7/+cM0LWuda1rXbsxpgAVYPcg3m2HoMMwCjDZ139/abRQnP3sRqxFbtQhEFBn8V0Rjume3vdiEk6185EgN8L7nIJNRvs/ZzzeEwT0yhI8SkIx1fn1sOO5Pg7iPPwk6H/V8ziYpmppYG3F3hk+ee4kJkAW4W7OCJiEsAgXe4VtfiSDcaLWKdTzGagxYyQUJzrrFHbc++W+5YnzXxHy1jRVJSEEnHhIXOo2+Yfe/BvGOxcFnYuAcRgW4eLYG/EjWZ+masns+k6hxjBU8BDR2SjoyIV0HIIJ6KWdhdXhe3gMwEprQXLe9a3v01TK7r7ck2efny2WN0cE3A6SUBPxcS+QfGqhV20eqiAUMIZHdBdCbIB2ApCkE97nVtjy7vyA72N7UnZuNvTnhSIhcaLWj2Qw9grbWITDZPvX1/4IqOYzfTloDEOnUC7uWdpElR6/r/v7enG8/VEg7YYeTMEle1cPBQGH44pacnHkJSFpqtaPZH2ceiMswmG8vYgsnUBeq248S/OazNiycyLcqd/s7cMEbDsRuW0HoJNZFa+MFoaDUIbiWB0xx5tiAPGqLzM3CphaqBcwX4nCAyQUW9u3TrYTel47D/8DQf8x3+NAnOiV4kcByheBtAKQAA3Q0wto9m0FVAClwNnYfjR86tzJdsGR1zbk3QpbGi08GEQyUCm5K7lPAqW3IXd8HvzQ3dmGz52Ce/lZwPiAGFCVVuGigJ61ZozAQ3qiPVHQ8ghQBTEBXjy9dmXUa48RWG2zvi8Qk21+09fhbT8y73vupWeQPrcbCHoAvexo6/lEpWI/mzv85osYhrQajlp/qhMZ8gbL7E4/lDXWIkNeErAJsCwP7/5ilihpDNgUcCnk0w+B6+/JUqNaE1QBERghJ1hNkP/pIlhFXlsaKdxmDEaSsnOY2/bUAX6U1QAwC3njZe9VwXDZXO+DhIkraoNQhiqjhWFOwepka9uitAN5KXzMC6XXugWgRxULOpME1C6cUg4AefDkLoSthiNpOfLuWTVoDLYlJeeEi/0+ay5Js4gcRDJwi194sNWILC1HXs8c8QxDl7m5VZ5iGjs1hj/Une9bhePQVsGRtFLnK2XIuyWO1c6DnmZ3T4i1sH4oa8pBsotFOEy05velpWKnarEO5K3XjK04Zwy//c63CmswAavjza9fWoW88brCjjAn91YqVyFv66KAiYX6oawyER8nobi9+TSQppH3OFTH4VE45lLVdqpMJCQpO+f72F7enR/g1uajoLkIGM5U3uRi4RE/lMFkLu+3B1s5qx/Sl4Nzi2/HD0AVxAbo9MNr8xAeSBOnHbm9noWjgMPJ3tVDmIJrZqwmLUHeSPqqyMsOSexAVWdoFpGlYeQF3KLIW0P41PTZ4qlg4lhdKxBZGkbeIhx5HeS93ua9AHB2/otEPc6ci8g6Dq9RRJZGkTfem99ofGxLys5KLYVPFTABMH0a9uVnszs+U1WDjA899Qrc638Brrohul5HiBO1QciB5GLhERbhMFz/frxGkVfBQ75hWEm09txXBfwe2F/uBy5dAG/blHn93CmkvxoH4hnAz9V0ALMOTBNVCA9MP7z2F1h7+rxqdkPWlgOYRd6Zkfxm35fNS6m8C5ODAF4A++uJTA8EAJdmQkh9mwcJWos07JE+5+xOFlHUbE9pyxWhuTrfB8P+P3keN1ZiddJo3zd+Ne+rkeHShiBaARVCSVxMU70reuLsf+oZsUu9o+11QWG7H8nGOFbb8ObFAJVLwPQbwPQZoPR2VSRpDI6sg3qh9FL4WL2IzLpG2yfgJe/v/7t4/HCaZKPt+ldsgNJb4NqPQO74AhAth/vn76EnXwSi5Q2jAQGlQWIr9mPRU+f+peOZw1pTA6oq78xofl8uksF5Km+9np95C3L3V+B96cdAtCLLhi37YI/+JCuOYU8jqUAHuNAwdJ45AuC+WhGZNfVbABhd0Zd40WsE+mzWtuvruRQgKYH5W+Hv/3OmDdokW4Jks4H0ma/B/fXnQE9fxgb1mw0CmnKMz+QOnXmhlhH70iE8BSGhZYR7/UBWphauIeSlAJVLkI9/Mdu8S66IoqqAOsinvlwdpjWHyFQt1np/IEsi7zBcec+qQc/no4uNtuuyyyHOawMxyFUlcW20IJpKRV2Yk3vjdYUdtSCyLAU9JBTGjHk+A6t1IO815gA/hP7jd9X2x6z1XUZhgZ74bTYrYFNnTJeqUjimwwiWQmRZarQ9M5Lf7AfcEZfVCptQepwDwhVwJ4/CvvD0nOGoAbwA+vpLsEd/CuR6F5TH6xJNEnV+JIOlW/L7llKRuRT1lUcLfwgjGaqUtbHKv5DFJcgnHoDcNQyEy6Ennof948+yKdFsTWhuPKfGAApc8NPyAJ6YvlA9HK3pAC6rvN8pbAkj+U2SqEUrdT4SKE1XJ8OSdYNoBSDSMknVKWyUE1OesT/IHT77PZ2E4dZrOwIXhB4FMASTfLLwqjEcTBI4tFrq4pxiRzba9q7XElQESkGaJnpn7vDZfy8ER96C0EPY0t7CN6Ll3gbMOIRhOx5TcVc1MLbnEj3iu+n0Rwo8sBAccZHxtkneKTxtfK5PEtUb+VR5U0Gm0GwOy9iv4Ks88saZWm+X+W75UwaXetDhZjmATj6B3rWuda1rXeva/4n9F7bmxqijA8vCAAAAAElFTkSuQmCC","yellow_card":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAACsElEQVR42u3bz45MQRTH8e+pe7vbTOYPw7Cx4BEsEJGIHUFiY8TG2jNYGe8g8QoyI7ERNhIWRMgQsZHMxsqGGaYHw/StWz8LhEgk+vZ1u8M5D1B/PnVSVYtzwMPD438Oq3Mwqd7xfrtoQyOlKJFJhAbnM90lrwM8r2MxZpQAWto2TZYMoPuh/myYnkBkmFn3HRB/ml9DAfg+efF09oy1OF9EDlF+HXN8rP6T70UIgvLZzheluP788esrZhSDINgAmw+Aek9mr7anwwWi0Gf9GFV/6cYSWNtgzIjrepBvfjptB9+vVkWolAFaIDOj3Hw0O9/eFS4UK6n4BtLIPaAo2YZieyYc7sUt17T0/gRQVmG3qmmvhzt3xY5eBqMdI8GsmRfglyhaU6EVu+XJ1v6VW1ogs7Nf76M/jf5P7B4ZQC9Pp/LxMBYjDGnzCIwkycI5AOb6H6N6ysr2kgHDfZMNYZL2/DBpCEBYMUJfkcprCdV/YzJG5z9rjQP8K+EADuAADuAADuAADuAADuAADuAADuAADuAADuAADuAADuAADuAADuAADuAADuAADuAADsDv6gVtdCq2Vb1SbYAqMeWMTpFU1jhAFmxtEPmaz38dgMX+q8X6BzhKAkipvFluiABDK5dTQrTMCNwAYLYBADOSFsg6+1eXU6HFfCZkSvTUYDZIKCWKzoTlsZtetkPvhoRxtL864crl8hLGPNY9NrV1YrxzO5sKB7QuikKpgfpg8kDIJgNpM62WG+l4++DqkkQwIzXZL2BmaOXWzNS23dllmZ3JArub6HIqe1on2J2Pa+ni9JGV5aqbH7hp6ucmhTf3t0/umLR9JGWx/Hv7zzs5xGLZ9r199b1xo+rm62tgUvVnaJCOFV0a/COX19TCVkoYiw38LOeAeTTUU/fw8Phn4gsjlxMMvbcwdAAAAABJRU5ErkJggg==","red_card":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAACx0lEQVR42u3bz08TQRQH8O93drtFi7TgwQsxeuWmJiRyAWm5KAkXarx45m/wtO3/YOJ/YExq4kU9UX4cPHKtCTFyIjEYWmiC0O7OPA/Qi1ETynap8l6y15mdz5vZncN7gIaGxlUOJjmYJDzeX15ahkpRymVPwtCkNh9AmZ31kwBnEi/Ty0izVMqPRxEPALStTXw3jHmeFEZHyQ8fWr+bP3WA3uTthYXlDPm869xDAXwHYBDbwYnAJ2HIzwK8fd1svlzZ2oougtA3gIShQbUqB6XSq0Ims2JFcGxtGtsfWWMQeB6O4viTtXYpX6/v94vAfs88azW7XyxWJkZGwlanE4mIIZnOd0BEBIgnstngsNtd/dJqPX6wuGhZrbqBA/Skv83P37rueTsQCWLAMKU/wC8O0XgQZNonJ0/y6+sfe4k5zxjnz9jsrAcAWWAx53nXIhFcxuJP00c6EXHGPOt3CHOBye8aEiQv758sQgEI8g4AYGpKUgMQMhqaewgQpb4DKELg37/RGlzxUAAFUAAFUAAFUAAFUAAFUAAFUAAFUAAFUAAFUAAFUAAFUAAFUAAFUAAFUAAFUAAFUAAFwB+LpIapYlvSBwD8YVk9SS91AAMcYDjq9gUibQBAo8HBA8zNOQCIrX1/FMcwl1guJ4B4JAG8AwDs7TG1YmnUaq5VLL4Zz2afNjudLslMWiWzclouHY/5fuaHtTsuiu4XNjYOQZ67m6Svs1NpNIAwZHd3t26tfZQPgtvWOVoRd3YsBvYIID5pCkHgdZ3bPxZZurm+/rUCGG5uSnr9AmdV49vT02OT+XyV5LIhJzngT70BcOJc2yNXm9a+mKzXtyUMTT+l8ol1jADA95mZG7lc7p4lvTiOB4Yw6vvoxvF2bm1tt9e40e/ik2tgKpe91OcNQyMJXOSYaMtcuZzKzbJSq0kVuLysa2ho/DfxE94jLgpEK2axAAAAAElFTkSuQmCC","net":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAADV0lEQVR42u2ay2oUURCGv+rugIEJUXwDfQDBqCBuVFDcCW7cKoJLEUF8BVcu3PgOLtwJgqAgXjaKl5X4CjHEoAnEmelykTrSHPtyepIJGVMFQ/p0/vn7nL/P5a+kwMPDw8PDw8Njn4a0/VJVBchnfIyliJS9v2WD/y9CVbNeM0BVRURUVReAG8BiyozZS2O2Twk8FpFvYUydAtibFxv0M+DUjE+AFeAC8AmQeDkUNV/IRWSkqjdt8JszvA+MgMPAfeBS3QuvEyAodNGui0gATdxYlfRNWOm3aaf2ITfsCWBRRH7ES6HoIMmAcZ+TYwLcJHtLX25p+k4xwZT6aWQaPUSBOWDQgovxC9aHX8CwAZ/KHdrzwIHUAaUKMLbp9A64XPPwzJbLaeAp8Bq4kiDAE+AscNW4s8oS7MudWz/v2WeUsnf1nQFDEVltOW/XUnAV/NAu17rwqdyqutFnQH0FEDsm4zcV1C86cPFbDeuyqLjOeM9J5S5S3/p2BMAMklZ30tBWVW3D1eD/3mrCp3LX4VIi2+/J0L4XYJI9IAOyaKZlNvWyDlwVXz3Pswpea7Ap3IFDpinAyLx0WeceVXW9AxfjR9Zeb8Gncv823OY0BAjqL6nq8xYTcsjaJxtwMf64tR+p6mqHEeriDu0jldOjv6VU1UxESlV9AZyrmKCZ/FOAjXEVOCoiq31ygXgaZsBH4HaLDzgGPAQ+AHcSfMADYAm4BXzu8AFd3AF3Hbhm19lOLYGg2HcReZXgwpbbcBX8sl2+E5H3HdgkblU90yfD7LsJzqlq3qL+oAMXz4A5aw8M3zYDuriDE5yf5imgIjI211VWVMful224yLWVlSOvNDwiMo6wSdy2tqs4N0IugAvgAngu4LmA5wKeC3gu4LmA5wKeC7gRcgFcABfABXABdkEAtTM79SgqDa9T4N62DwidG9fUD7Xx5RXT0hUDwxeJfU3hjvstNeYqSYDQuTy612aVV4CX5tfb7Gi4/5atKrSVFnxf7vmafh/sUyMUiN8AGxX1ckuG/nl4cGQi8gU4X/0/flONgf28W8czIXdofzWhQjIkbNUUDXeiOiulvFaaBtNSwqpNYk3Kve1ys6b62p18+JTqgmtL4vZ6vz08PDw8PDw8dj3+APmx2xFmmjljAAAAAElFTkSuQmCC","desktop":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAADBElEQVR42u2bv2sUURDHP7N3MUYEk8JSUbRVbOxsRLGytlJBSP4JewXBRuwEQbC0ENJEEAU7sbK1sNNSQhR/xNzt1yLzZDnv197umV0yX1jesrf79s135s2bfTMHgUAgEAgE9itsmpskGdBpmWy5meWVe5GUtVW704zdJnTQMbO+pKPAVeB4GcvZC5m93QI2zOxDkmFm9iSdl/RZ7cO2pLWkyFIW4MILOAe8AlaAnZb5to63t8zsiaRsmE8YRUAHyIEXwBUXfqFtTtDl2wRO+bTAzDSWAElmZpK0DHx07ad7fwE//VwN1LpcUYcHSLhoZm+G+YPuhA7TkSzgAXDPzavfMAIyF/gCsF4YXzZuCe+WfMkPM9ts+NK3NWZ1qExAx4OiLtBrmOzJKkvJVJYAuX/QoDNpgOb/jq3svNnXCAKCgCAgCAgCgoAgIAgIAoKAICAICAKCgCAgCAgC9hvK7gmaZ42yBiZNM98PzOokYHCDcdvTS79pZiYISd/r2ha3ApspsbAq6XJDM0MJy4XprYHxl0qOZsA7dhOkeQsLJOTj7gGnzexTSvtNYwFmZj1Jd4Fnfq1XNDWq5fCyCYOuo/8+cAB46MKXqxMo1Aesqb14lGTxjNbMFSKXgOvAsULCdNbs7QngpJ9bQfMplf2+otkL+Ao8N7OnSfCZM1l1L3eSbrt2dgqa6nn7suZ3WeU4wMzyQomJKsYcPWBx3D0FB5xX9ANmZr1aAqGZioz+1UbuZGpC8jWXRC0lbnOIBKuYnvl1m+JZG9bHPDLS3XnU5o3Q3o7/3p+Ufh9VfVLZof0PAtyEjxQ0bQMFDIfGPL4gaWVIpCmf05t7UipbYrUw4L4vmdlA/0moJeDgiG56wLdRBABvgZvAl3lNiVmF73h74z8EN48nFT/uxRRImj7rWpxUV2glvkAT+v7cmRqW5No3RNJgNpzUJW9HHZ0xx6hnFj22X69z+lrd3l/SNWC14AOspm/9DHgN3GnU/C8betLGP0zM4hDntGFidUSlgUAgEAjs4g8jCTWHiUXqhwAAAABJRU5ErkJggg=="};
+  const COLORED_KEYS = new Set(['bandage', 'ban', 'miss', 'warn', 'yellow_card', 'red_card']);
+  const EMOJI_MAP = {
+    '⚽': 'goal',
+    '👟': 'assist',
+    '⭐': 'star',
+    '🏆': 'trophy',
+    '🏅': 'medal',
+    '🧤': 'glove',
+    '🛡️': 'shield',
+    '🛡': 'shield',
+    '🏟️': 'stadium',
+    '🏟': 'stadium',
+    '🌟': 'spark',
+    '🔄': 'swap',
+    '🩹': 'bandage',
+    '🚫': 'ban',
+    '📋': 'list',
+    '📐': 'pitch',
+    '📰': 'news',
+    '📂': 'folder',
+    '📁': 'folder',
+    '⚙️': 'settings',
+    '⚙': 'settings',
+    '🔑': 'key',
+    '🚪': 'logout',
+    '👤': 'user',
+    '📅': 'calendar',
+    '✏️': 'edit',
+    '✏': 'edit',
+    '🗑️': 'trash',
+    '🗑': 'trash',
+    '➕': 'plus',
+    '🔒': 'lock',
+    '🔓': 'unlock',
+    '📊': 'chart',
+    '🏁': 'flag',
+    '❌': 'miss',
+    '⚠️': 'warn',
+    '⚠': 'warn',
+    '🟨': 'yellow_card',
+    '🟥': 'red_card',
+    '🥅': 'net',
+    '🖥️': 'desktop',
+    '🖥': 'desktop'
+  };
+
+  const keysSorted = Object.keys(EMOJI_MAP).sort((a, b) => b.length - a.length);
+  const emojiRe = new RegExp(keysSorted.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g');
+  const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'OPTION', 'SELECT', 'TEXTAREA', 'INPUT', 'TITLE', 'NOSCRIPT']);
+
+  window.renderUiPngIcon = function(keyOrEmoji, extraClass) {
+    const key = EMOJI_MAP[keyOrEmoji] || keyOrEmoji;
+    const src = UI_PNG_ICONS[key];
+    if (!src) return keyOrEmoji || '';
+    const cls = 'ui-png-icon' + (COLORED_KEYS.has(key) ? ' ui-png-colored' : '') + (extraClass ? ' ' + extraClass : '');
+    return `<img src="${src}" alt="" class="${cls}">`;
+  };
+
+  function replaceTextNode(node) {
+    const val = node.nodeValue;
+    if (!val) return;
+    emojiRe.lastIndex = 0;
+    if (!emojiRe.test(val)) return;
+    emojiRe.lastIndex = 0;
+
+    const frag = document.createDocumentFragment();
+    let lastIdx = 0;
+    let m;
+    while ((m = emojiRe.exec(val)) !== null) {
+      if (m.index > lastIdx) {
+        frag.appendChild(document.createTextNode(val.slice(lastIdx, m.index)));
+      }
+      const key = EMOJI_MAP[m[0]];
+      const img = document.createElement('img');
+      img.src = UI_PNG_ICONS[key];
+      img.alt = '';
+      img.className = 'ui-png-icon' + (COLORED_KEYS.has(key) ? ' ui-png-colored' : '');
+      frag.appendChild(img);
+      lastIdx = m.index + m[0].length;
+    }
+    if (lastIdx < val.length) {
+      frag.appendChild(document.createTextNode(val.slice(lastIdx)));
+    }
+    if (node.parentNode) node.parentNode.replaceChild(frag, node);
+  }
+
+  function walkAndReplace(root) {
+    if (!root) return;
+    if (root.nodeType === 3) {
+      if (root.parentNode && !SKIP_TAGS.has(root.parentNode.nodeName)) replaceTextNode(root);
+      return;
+    }
+    if (root.nodeType !== 1 || SKIP_TAGS.has(root.nodeName)) return;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode(n) {
+        if (!n.parentNode || SKIP_TAGS.has(n.parentNode.nodeName)) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    const textNodes = [];
+    let cur;
+    while ((cur = walker.nextNode())) textNodes.push(cur);
+    for (let i = 0; i < textNodes.length; i++) replaceTextNode(textNodes[i]);
+  }
+
+  function startIconObserver() {
+    if (!document.body) return;
+    walkAndReplace(document.body);
+    const obs = new MutationObserver((mutations) => {
+      for (let i = 0; i < mutations.length; i++) {
+        const mut = mutations[i];
+        if (mut.type === 'characterData') {
+          if (mut.target.parentNode && !SKIP_TAGS.has(mut.target.parentNode.nodeName)) {
+            replaceTextNode(mut.target);
+          }
+        } else if (mut.addedNodes && mut.addedNodes.length) {
+          for (let j = 0; j < mut.addedNodes.length; j++) {
+            walkAndReplace(mut.addedNodes[j]);
+          }
+        }
+      }
+    });
+    obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startIconObserver);
+  else startIconObserver();
+})();
+
+/* LIQUID GLASS FINGER SCRUBBING */
+(function initLiquidNavScrub() {
+  function setup() {
+    const nav = document.getElementById('bottom-nav');
+    const navInner = nav ? nav.querySelector('.bottom-nav-inner') : null;
+    if (!nav || !navInner || navInner.dataset.scrubBound === '1') return;
+    navInner.dataset.scrubBound = '1';
+
+    let pointerId = null;
+    let startX = 0;
+    let dragging = false;
+    let suppressNextClick = false;
+    let hoveredBtn = null;
+
+    function getVisibleItems() {
+      return Array.from(navInner.querySelectorAll('.nav-item')).filter(b => b.offsetWidth > 0);
+    }
+
+    function getPill() {
+      let pill = navInner.querySelector('.nav-liquid-pill');
+      if (!pill) {
+        updateLiquidNavPill(true);
+        pill = navInner.querySelector('.nav-liquid-pill');
+      }
+      return pill;
+    }
+
+    function movePillToClientX(clientX) {
+      const pill = getPill();
+      const items = getVisibleItems();
+      if (!pill || !items.length) return;
+
+      const rect = navInner.getBoundingClientRect();
+      const relX = clientX - rect.left;
+      const pillW = pill.offsetWidth || items[0].offsetWidth;
+      const maxLeft = Math.max(0, rect.width - pillW);
+      const clampedLeft = Math.max(0, Math.min(maxLeft, relX - pillW / 2));
+
+      pill.style.opacity = '1';
+      pill.style.width = pillW + 'px';
+      pill.style.transform = `translateX(${clampedLeft}px) scale(1.04)`;
+
+      // Определяем кнопку под пальцем
+      let target = items[0];
+      let bestDist = Infinity;
+      const pillCenter = clampedLeft + pillW / 2;
+      for (const btn of items) {
+        const center = btn.offsetLeft + btn.offsetWidth / 2;
+        const dist = Math.abs(center - pillCenter);
+        if (dist < bestDist) {
+          bestDist = dist;
+          target = btn;
+        }
+      }
+
+      if (target !== hoveredBtn) {
+        if (hoveredBtn) hoveredBtn.classList.remove('scrub-hover');
+        hoveredBtn = target;
+        if (hoveredBtn) hoveredBtn.classList.add('scrub-hover');
+        if (typeof triggerSwipeHaptic === 'function') triggerSwipeHaptic();
+      }
+    }
+
+    function finishScrub(commit) {
+      if (pointerId === null) return;
+      const wasDragging = dragging;
+      const targetBtn = hoveredBtn;
+
+      pointerId = null;
+      dragging = false;
+      nav.classList.remove('is-scrubbing');
+      if (hoveredBtn) {
+        hoveredBtn.classList.remove('scrub-hover');
+        hoveredBtn = null;
+      }
+
+      if (wasDragging) {
+        suppressNextClick = true;
+        setTimeout(() => { suppressNextClick = false; }, 160);
+
+        if (commit && targetBtn) {
+          const hasOpenModal = Boolean(document.querySelector('.match-modal.active'));
+          if (!targetBtn.classList.contains('active') || hasOpenModal) {
+            targetBtn.click();
+          }
+          requestAnimationFrame(() => updateLiquidNavPill(false));
+        } else {
+          updateLiquidNavPill(false);
+        }
+      }
+    }
+
+    navInner.addEventListener('pointerdown', (e) => {
+      if (!document.documentElement.classList.contains('has-liquid-nav')) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      pointerId = e.pointerId;
+      startX = e.clientX;
+      dragging = false;
+      hoveredBtn = null;
+    });
+
+    navInner.addEventListener('pointermove', (e) => {
+      if (pointerId === null || e.pointerId !== pointerId) return;
+      if (!document.documentElement.classList.contains('has-liquid-nav')) return;
+      const dx = Math.abs(e.clientX - startX);
+      if (!dragging && dx >= 7) {
+        dragging = true;
+        nav.classList.add('is-scrubbing');
+        try { navInner.setPointerCapture(pointerId); } catch (err) {}
+      }
+      if (dragging) {
+        movePillToClientX(e.clientX);
+      }
+    });
+
+    navInner.addEventListener('pointerup', (e) => {
+      if (pointerId === null || e.pointerId !== pointerId) return;
+      try { navInner.releasePointerCapture(pointerId); } catch (err) {}
+      finishScrub(true);
+    });
+
+    navInner.addEventListener('pointercancel', (e) => {
+      if (pointerId === null || e.pointerId !== pointerId) return;
+      finishScrub(false);
+    });
+
+    navInner.addEventListener('click', (e) => {
+      if (e.isTrusted && suppressNextClick) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', setup);
+  else setup();
+})();
+
+/* PLAYER PROFILE: LAST 12 MONTHS & POSITIONS MAP */
+let currentLast12Metric = 'rating';
+let hideLast12Hint = false;
+
+const RU_MONTH_SHORT = ['янв.', 'февр.', 'марта', 'апр.', 'мая', 'июня', 'июля', 'авг.', 'сент.', 'окт.', 'нояб.', 'дек.'];
+const RU_MONTH_PARSE = [
+  ['янв', 0], ['фев', 1], ['мар', 2], ['апр', 3], ['мая', 4], ['май', 4],
+  ['июн', 5], ['июл', 6], ['авг', 7], ['сен', 8], ['окт', 9], ['ноя', 10], ['дек', 11]
+];
+
+function parseMatchDateToYM(dateStr) {
+  if (!dateStr) return null;
+  const s = String(dateStr).trim().toLowerCase();
+  const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (iso) return { year: Number(iso[1]), month: Number(iso[2]) - 1, day: Number(iso[3]) };
+
+  const dmy = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})/);
+  if (dmy) return { year: Number(dmy[3]), month: Number(dmy[2]) - 1, day: Number(dmy[1]) };
+
+  const yMatch = s.match(/(20\d{2})/);
+  const dMatch = s.match(/^(\d{1,2})/);
+  for (const [prefix, mIdx] of RU_MONTH_PARSE) {
+    if (s.includes(prefix)) {
+      return { year: yMatch ? Number(yMatch[1]) : new Date().getFullYear(), month: mIdx, day: dMatch ? Number(dMatch[1]) : 1 };
+    }
+  }
+  return null;
+}
+
+function toggleLast12Menu(e) {
+  if (e) e.stopPropagation();
+  const menu = document.getElementById('pp-last12-menu');
+  if (menu) menu.classList.toggle('open');
+}
+
+function setLast12Metric(metric) {
+  currentLast12Metric = metric || 'rating';
+  const menu = document.getElementById('pp-last12-menu');
+  if (menu) menu.classList.remove('open');
+  if (currentPlayerViewing) renderPlayerLast12Months(currentPlayerViewing);
+}
+
+function dismissLast12Hint() {
+  hideLast12Hint = true;
+  const el = document.getElementById('pp-last12-hint-box');
+  if (el) el.style.display = 'none';
+}
+
+function openMatchBreakdownFromProfileTile(matchId, teamNum, playerIdx, phaseIdx = 0) {
+  const m = allMatches.find(item => String(item.id) === String(matchId));
+  if (!m) return;
+  currentMatchObject = m;
+  openMatchPlayerBreakdownModal(teamNum, playerIdx, phaseIdx, null, true);
+}
+
+function renderPlayerLast12Months(player) {
+  const box = document.getElementById('pp-last12-box');
+  if (!box || !player) return;
+
+  const officialMatches = allMatches
+    .filter(m => m.status === 'finished')
+    .map(m => ({ match: m, ym: parseMatchDateToYM(m.match_date) }))
+    .filter(x => x.ym !== null);
+
+  // Определяем опорный (самый свежий) месяц
+  let anchorYear = new Date().getFullYear();
+  let anchorMonth = new Date().getMonth();
+  if (officialMatches.length > 0) {
+    let best = officialMatches[0].ym;
+    officialMatches.forEach(({ ym }) => {
+      if (ym.year > best.year || (ym.year === best.year && ym.month > best.month)) best = ym;
+    });
+    anchorYear = best.year;
+    anchorMonth = best.month;
+  }
+
+  // Строим 12 месяцев сверху вниз (от самого свежего)
+  const months = [];
+  for (let i = 0; i < 9; i++) {
+    let m = anchorMonth - i;
+    let y = anchorYear;
+    while (m < 0) { m += 12; y -= 1; }
+    months.push({ year: y, month: m, key: `${y}-${m}`, label: RU_MONTH_SHORT[m], tiles: [] });
+  }
+  const monthMap = new Map(months.map(mo => [mo.key, mo]));
+
+  let ratingSum = 0, ratingCount = 0, totalGoals = 0, totalAssists = 0;
+
+  // Сортируем матчи по дате (внутри месяца слева направо от ранних к поздним)
+  const sorted = [...officialMatches].sort((a, b) => {
+    if (a.ym.year !== b.ym.year) return a.ym.year - b.ym.year;
+    if (a.ym.month !== b.ym.month) return a.ym.month - b.ym.month;
+    return (a.ym.day || 0) - (b.ym.day || 0);
+  });
+
+  sorted.forEach(({ match, ym }) => {
+    const bucket = monthMap.get(`${ym.year}-${ym.month}`);
+    if (!bucket) return;
+
+    let playedEntry = null;
+    let onBench = false;
+
+    for (const tNum of [1, 2]) {
+      const lineup = normalizeLineupChanges(getParsedLineupForMatch(match, tNum));
+      const xi = lineup.startingXI || [];
+      let pIdx = xi.findIndex(pl => isSamePlayerName(pl.name, player.name));
+      let phaseIdx = 0;
+      let pl = pIdx >= 0 ? xi[pIdx] : null;
+      if (!pl && Array.isArray(lineup.changes)) {
+        for (let ci = 0; ci < lineup.changes.length; ci++) {
+          const chPlayers = lineup.changes[ci]?.players || [];
+          const idx2 = chPlayers.findIndex(x => isSamePlayerName(x.name, player.name));
+          if (idx2 >= 0) {
+            pl = chPlayers[idx2];
+            pIdx = idx2;
+            phaseIdx = ci + 1;
+            break;
+          }
+        }
+      }
+      if (pl) {
+        const r = (pl.rating !== undefined && pl.rating !== null) ? parseFloat(pl.rating) : 6.0;
+        const g = Number(pl.stats?.goals || 0);
+        const a = Number(pl.stats?.assists || 0);
+        playedEntry = { type: 'played', matchId: match.id, teamNum: tNum, playerIdx: pIdx, phaseIdx, rating: r, goals: g, assists: a, title: `${match.team1} ${match.score || ''} ${match.team2}` };
+        break;
+      }
+      if (Array.isArray(lineup.bench) && lineup.bench.some(bn => isSamePlayerName(bn.name || bn, player.name))) {
+        onBench = true;
+      }
+    }
+
+    if (playedEntry) {
+      ratingSum += playedEntry.rating;
+      ratingCount++;
+      totalGoals += playedEntry.goals;
+      totalAssists += playedEntry.assists;
+      bucket.tiles.push(playedEntry);
+      return;
+    }
+
+    if (onBench) {
+      bucket.tiles.push({ type: 'bench', title: `На скамейке • ${match.team1} — ${match.team2}` });
+      return;
+    }
+
+    // Проверяем пропуски и травмы из Матч-центра (lineup1.absencesText / lineup2.absencesText)
+    let foundAbs = null;
+    for (const tNum of [1, 2]) {
+      const lObj = getParsedLineupForMatch(match, tNum);
+      const rawText = (lObj && lObj.absencesText) ? String(lObj.absencesText) : '';
+      if (!rawText.trim()) continue;
+      const lines = rawText.split('\n').map(s => s.trim()).filter(Boolean);
+      for (const line of lines) {
+        const isInj = line.includes('🩹') || /травм/i.test(line);
+        const cleaned = line.replace(/^[🩹🚫\s]+/, '');
+        const parts = cleaned.match(/^(.+?)\s*\(([^:)]+)(?::\s*(.+))?\)$/);
+        const absPlayer = parts ? parts[1].trim() : cleaned;
+        const absType = parts ? parts[2].trim() : (isInj ? 'Травмирован' : 'Пропускающий');
+        const absReason = parts && parts[3] ? parts[3].trim() : '';
+        if (isSamePlayerName(absPlayer, player.name)) {
+          foundAbs = { isInj, type: absType, reason: absReason };
+          break;
+        }
+      }
+      if (foundAbs) break;
+    }
+
+    if (foundAbs) {
+      const reasonStr = foundAbs.reason ? ` (${foundAbs.reason})` : '';
+      bucket.tiles.push({
+        type: foundAbs.isInj ? 'injury' : 'absent',
+        matchId: match.id,
+        title: `${foundAbs.type}${reasonStr} • ${match.team1} — ${match.team2}`
+      });
+    }
+  });
+
+  const avgRating = ratingCount > 0 ? (ratingSum / ratingCount) : null;
+  const metricLabels = { rating: 'Рейтинг', goals: 'Голы', assists: 'Голевые передачи' };
+  const activeMetricLabel = metricLabels[currentLast12Metric] || 'Рейтинг';
+
+  let summaryLeft = 'Средний рейтинг TopBin';
+  let summaryRight = avgRating !== null
+    ? `<span class="pp-last12-swatch" style="background:${getRatingColor(avgRating)};"></span><span>${avgRating.toFixed(2)}</span>`
+    : `<span style="color:var(--hint);">—</span>`;
+
+  if (currentLast12Metric === 'goals') {
+    summaryLeft = 'Всего голов за 9 мес.';
+    summaryRight = `<span>${totalGoals}</span>`;
+  } else if (currentLast12Metric === 'assists') {
+    summaryLeft = 'Голевые передачи за 9 мес.';
+    summaryRight = `<span>${totalAssists}</span>`;
+  }
+
+  const benchSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 11h16"/><path d="M5 7h14"/><path d="M6 11v6"/><path d="M18 11v6"/></svg>`;
+  const banSvg = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="12" cy="12" r="9"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
+
+  const rowsHtml = months.map((mo, idx) => {
+    // Схлопываем подряд идущие травмы в "+ 2", как в Sofascore
+    const collapsed = [];
+    for (const tile of mo.tiles) {
+      if (tile.type === 'injury' && collapsed.length && collapsed[collapsed.length - 1].type === 'injury') {
+        collapsed[collapsed.length - 1].count = (collapsed[collapsed.length - 1].count || 1) + 1;
+      } else {
+        collapsed.push({ ...tile, count: 1 });
+      }
+    }
+
+    const tilesHtml = collapsed.map(tile => {
+      if (tile.type === 'played') {
+        if (currentLast12Metric === 'goals') {
+          const hasG = tile.goals > 0;
+          const bg = hasG ? (tile.goals >= 3 ? '#374DF5' : '#00ADC4') : '';
+          return `<button type="button" class="pp-l12-tile ${hasG ? '' : 'muted'}" ${bg ? `style="background:${bg};"` : ''} title="${escapeAttr(tile.title)} • Голы: ${tile.goals}" onclick="openMatchBreakdownFromProfileTile(${tile.matchId}, ${tile.teamNum}, ${tile.playerIdx}, ${tile.phaseIdx || 0})">${tile.goals}</button>`;
+        }
+        if (currentLast12Metric === 'assists') {
+          const hasA = tile.assists > 0;
+          const bg = hasA ? (tile.assists >= 3 ? '#374DF5' : '#00C424') : '';
+          return `<button type="button" class="pp-l12-tile ${hasA ? '' : 'muted'}" ${bg ? `style="background:${bg};"` : ''} title="${escapeAttr(tile.title)} • Ассисты: ${tile.assists}" onclick="openMatchBreakdownFromProfileTile(${tile.matchId}, ${tile.teamNum}, ${tile.playerIdx}, ${tile.phaseIdx || 0})">${tile.assists}</button>`;
+        }
+        return `<button type="button" class="pp-l12-tile" style="background:${getRatingColor(tile.rating)};" title="${escapeAttr(tile.title)} • Рейтинг: ${formatMatchRating(tile.rating)}" onclick="openMatchBreakdownFromProfileTile(${tile.matchId}, ${tile.teamNum}, ${tile.playerIdx}, ${tile.phaseIdx || 0})">${formatMatchRating(tile.rating)}</button>`;
+      }
+      if (tile.type === 'bench') {
+        return `<span class="pp-l12-tile bench" title="${escapeAttr(tile.title)}">${benchSvg}</span>`;
+      }
+      if (tile.type === 'injury') {
+        return `<span class="pp-l12-tile injury ${tile.count > 1 ? 'wide' : ''}" title="${escapeAttr(tile.title)}">+${tile.count > 1 ? ` ${tile.count}` : ''}</span>`;
+      }
+      return `<span class="pp-l12-tile absent" title="${escapeAttr(tile.title)}">${banSvg}</span>`;
+    }).join('');
+
+    return `
+      <div class="pp-l12-row ${idx === 0 ? 'is-current' : ''}">
+        <span class="pp-l12-month">${mo.label}</span>
+        <div class="pp-l12-track">${tilesHtml}</div>
+      </div>
+    `;
+  }).join('');
+
+  box.innerHTML = `
+    <div class="pp-last12-card">
+      <div class="pp-last12-head">
+        <div class="pp-last12-title">Последние 9 месяцев</div>
+        <div class="pp-last12-select-wrap">
+          <button type="button" class="pp-last12-dropdown-btn" onclick="toggleLast12Menu(event)">
+            <span>${activeMetricLabel}</span>
+            <span>▾</span>
+          </button>
+          <div class="pp-last12-menu" id="pp-last12-menu">
+            <button type="button" class="pp-last12-menu-item ${currentLast12Metric === 'rating' ? 'active' : ''}" onclick="setLast12Metric('rating')">Рейтинг</button>
+            <button type="button" class="pp-last12-menu-item ${currentLast12Metric === 'goals' ? 'active' : ''}" onclick="setLast12Metric('goals')">Голы</button>
+            <button type="button" class="pp-last12-menu-item ${currentLast12Metric === 'assists' ? 'active' : ''}" onclick="setLast12Metric('assists')">Голевые передачи</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="pp-last12-summary">
+        <span class="pp-last12-summary-lbl">${summaryLeft}</span>
+        <span class="pp-last12-summary-val">${summaryRight}</span>
+      </div>
+
+      ${!hideLast12Hint ? `
+        <div class="pp-last12-hint" id="pp-last12-hint-box">
+          <span class="pp-last12-hint-icon">i</span>
+          <span>Нажмите на любую плитку матча, чтобы увидеть статистику игрока</span>
+          <button type="button" class="pp-last12-hint-close" onclick="dismissLast12Hint()" aria-label="Скрыть">✕</button>
+        </div>
+      ` : ''}
+
+      <div class="pp-last12-grid">${rowsHtml}</div>
+
+      <div class="pp-last12-legend">
+        <div class="pp-l12-legend-item"><span class="pp-l12-legend-mark" style="color:#f87171;">+</span><span>Матчи, пропущенные из-за травмы</span></div>
+        <div class="pp-l12-legend-item"><span class="pp-l12-legend-mark" style="color:#f87171;">⊘</span><span>Матчи, пропущенные / дисквалификация</span></div>
+      </div>
+    </div>
+  `;
+}
+
+document.addEventListener('click', (e) => {
+  const menu = document.getElementById('pp-last12-menu');
+  if (menu && menu.classList.contains('open') && !e.target.closest('.pp-last12-select-wrap')) {
+    menu.classList.remove('open');
+  }
+});
+
+const POS_PITCH_COORDS = {
+  GK:  { left: 12, top: 50 },
+  LB:  { left: 28, top: 20 },
+  CB:  { left: 28, top: 50 },
+  DF:  { left: 28, top: 50 },
+  RB:  { left: 28, top: 80 },
+  CDM: { left: 44, top: 50 },
+  LM:  { left: 52, top: 18 },
+  CM:  { left: 54, top: 50 },
+  MF:  { left: 54, top: 50 },
+  RM:  { left: 52, top: 82 },
+  CAM: { left: 66, top: 50 },
+  LW:  { left: 76, top: 20 },
+  CF:  { left: 84, top: 50 },
+  FW:  { left: 84, top: 50 },
+  RW:  { left: 76, top: 80 }
+};
+
+function classifyCoordToPos(pl, fallbackPos) {
+  if (pl.isGk) return 'GK';
+  const x = Number(pl.x);
+  const y = Number(pl.y);
+  if (isNaN(x) || isNaN(y)) return fallbackPos || 'CM';
+  if (y >= 82) return 'GK';
+  if (y >= 62) return x < 34 ? 'LB' : (x > 66 ? 'RB' : 'CB');
+  if (y >= 46) return x < 28 ? 'LM' : (x > 72 ? 'RM' : 'CDM');
+  if (y >= 32) return x < 28 ? 'LM' : (x > 72 ? 'RM' : 'CM');
+  if (y >= 21) return x < 32 ? 'LW' : (x > 68 ? 'RW' : 'CAM');
+  return x < 32 ? 'LW' : (x > 68 ? 'RW' : 'CF');
+}
+
+function renderPlayerPositionsMap(player) {
+  const box = document.getElementById('pp-positions-map-box');
+  if (!box || !player) return;
+
+  const counts = {};
+  let matchAppearances = 0;
+
+  allMatches.filter(m => m.status === 'finished').forEach(match => {
+    for (const tNum of [1, 2]) {
+      const lineup = normalizeLineupChanges(getParsedLineupForMatch(match, tNum));
+      const phases = [lineup.startingXI || []];
+      if (Array.isArray(lineup.changes)) {
+        lineup.changes.forEach(ch => {
+          if (ch && Array.isArray(ch.players) && ch.players.length > 0) {
+            phases.push(ch.players);
+          }
+        });
+      }
+
+      const matchPositions = [];
+      phases.forEach(playersList => {
+        const found = playersList.find(pl => isSamePlayerName(pl.name, player.name));
+        if (found) {
+          matchPositions.push(classifyCoordToPos(found, player.position));
+        }
+      });
+
+      if (matchPositions.length > 0) {
+        matchAppearances++;
+        const weight = 1 / matchPositions.length;
+        matchPositions.forEach(code => {
+          counts[code] = (counts[code] || 0) + weight;
+        });
+        break;
+      }
+    }
+  });
+
+  if (matchAppearances === 0) {
+    box.innerHTML = '';
+    return;
+  }
+
+  const entries = Object.entries(counts)
+    .map(([code, cnt]) => ({ code, pct: (cnt / matchAppearances) * 100 }))
+    .sort((a, b) => b.pct - a.pct)
+    .slice(0, 4);
+
+  const subtitle = `На основе ${matchAppearances} ${pluralizeRu(matchAppearances, 'последнего матча', 'последних матчей', 'последних матчей')}`;
+  const nodesHtml = entries.map((item, idx) => {
+    const coords = POS_PITCH_COORDS[item.code] || { left: 54, top: 50 };
+    const isPrimary = idx === 0;
+    const pctText = item.pct >= 99.95 ? '100%' : `${item.pct.toFixed(1)}%`;
+    return `
+      <div class="pp-posmap-node ${isPrimary ? 'primary' : ''}" style="left:${coords.left}%; top:${coords.top}%;">
+        <div class="pp-posmap-code">${item.code}</div>
+        <div class="pp-posmap-pct">${pctText}</div>
+      </div>
+    `;
+  }).join('');
+
+  box.innerHTML = `
+    <div class="pp-posmap-card">
+      <div class="pp-posmap-head">
+        <div>
+          <div class="pp-posmap-title">Позиции</div>
+          <div class="pp-posmap-sub">${subtitle}</div>
+        </div>
+      </div>
+
+      <div class="pp-posmap-pitch">
+        <svg class="pp-posmap-svg" viewBox="0 0 320 188" preserveAspectRatio="none" aria-hidden="true">
+          <line x1="160" y1="0" x2="160" y2="188" stroke="rgba(255,255,255,0.26)" stroke-width="1.5"/>
+          <circle cx="160" cy="94" r="28" fill="none" stroke="rgba(255,255,255,0.26)" stroke-width="1.5"/>
+          <circle cx="160" cy="94" r="2.5" fill="rgba(255,255,255,0.4)"/>
+          <rect x="0" y="38" width="46" height="112" fill="none" stroke="rgba(255,255,255,0.26)" stroke-width="1.5"/>
+          <rect x="0" y="64" width="18" height="60" fill="none" stroke="rgba(255,255,255,0.24)" stroke-width="1.5"/>
+          <circle cx="33" cy="94" r="2" fill="rgba(255,255,255,0.35)"/>
+          <rect x="274" y="38" width="46" height="112" fill="none" stroke="rgba(255,255,255,0.26)" stroke-width="1.5"/>
+          <rect x="302" y="64" width="18" height="60" fill="none" stroke="rgba(255,255,255,0.24)" stroke-width="1.5"/>
+          <circle cx="287" cy="94" r="2" fill="rgba(255,255,255,0.35)"/>
+        </svg>
+        ${nodesHtml}
+      </div>
+
+      <div class="pp-posmap-legend">
+        <span><span class="pp-posmap-dot primary"></span>Основная</span>
+        <span><span class="pp-posmap-dot other"></span>Другие</span>
+      </div>
+    </div>
+  `;
+}
+
+/* ENTRY POPUP NEWS (ADMIN + VISITOR) */
+const POPUP_NEWS_SEEN_KEY = 'topbin_seen_popup_news_id';
+let popupNewsConfig = {
+  id: '',
+  enabled: false,
+  title: '',
+  text: '',
+  image: '',
+  buttonText: 'Понятно',
+  showOnce: true
+};
+let activeEntryPopupId = null;
+
+function syncPopupNewsAdminForm() {
+  const banner = document.getElementById('popup-news-status-banner');
+  const enEl = document.getElementById('popup-news-enabled');
+  const titleEl = document.getElementById('popup-news-title');
+  const textEl = document.getElementById('popup-news-text');
+  const btnEl = document.getElementById('popup-news-btn-text');
+  const onceEl = document.getElementById('popup-news-once');
+  const fileEl = document.getElementById('popup-news-image-file');
+  const prevWrap = document.getElementById('popup-news-img-preview-wrap');
+  const prevImg = document.getElementById('popup-news-img-preview');
+
+  if (enEl) enEl.checked = Boolean(popupNewsConfig.enabled);
+  if (titleEl) titleEl.value = popupNewsConfig.title || '';
+  if (textEl) textEl.value = popupNewsConfig.text || '';
+  if (btnEl) btnEl.value = popupNewsConfig.buttonText || 'Понятно';
+  if (onceEl) onceEl.checked = popupNewsConfig.showOnce !== false;
+  if (fileEl) fileEl.value = '';
+
+  if (prevWrap && prevImg) {
+    if (popupNewsConfig.image) {
+      prevImg.src = popupNewsConfig.image;
+      prevWrap.style.display = 'block';
+    } else {
+      prevImg.src = '';
+      prevWrap.style.display = 'none';
+    }
+  }
+
+  if (banner) {
+    banner.textContent = popupNewsConfig.enabled
+      ? `Статус: активно («${popupNewsConfig.title || 'Без заголовка'}»)`
+      : 'Статус: выключено';
+  }
+}
+
+function clearPopupNewsImage() {
+  popupNewsConfig.image = '';
+  const fileEl = document.getElementById('popup-news-image-file');
+  if (fileEl) fileEl.value = '';
+  syncPopupNewsAdminForm();
+}
+
+function showEntryPopupModal(cfg, isPreview = false) {
+  const modal = document.getElementById('entry-popup-modal');
+  if (!modal) return;
+
+  const titleEl = document.getElementById('entry-popup-title');
+  const textEl = document.getElementById('entry-popup-text');
+  const btnEl = document.getElementById('entry-popup-btn');
+  const imgWrap = document.getElementById('entry-popup-img-wrap');
+  const imgEl = document.getElementById('entry-popup-img');
+
+  if (titleEl) {
+    titleEl.textContent = cfg.title || '';
+    titleEl.style.display = cfg.title ? 'block' : 'none';
+  }
+  if (textEl) {
+    textEl.textContent = cfg.text || '';
+    textEl.style.display = cfg.text ? 'block' : 'none';
+  }
+  if (btnEl) btnEl.textContent = (cfg.buttonText || '').trim() || 'Понятно';
+
+  if (imgWrap && imgEl) {
+    if (cfg.image) {
+      imgEl.src = cfg.image;
+      imgWrap.style.display = 'block';
+    } else {
+      imgEl.src = '';
+      imgWrap.style.display = 'none';
+    }
+  }
+
+  activeEntryPopupId = isPreview ? null : (cfg.id || null);
+  modal.style.zIndex = ++modalZCounter;
+  modal.classList.add('active');
+  syncBodyModalLock();
+}
+
+function closeEntryPopupModal() {
+  const modal = document.getElementById('entry-popup-modal');
+  if (modal) modal.classList.remove('active');
+  if (activeEntryPopupId) {
+    localStorage.setItem(POPUP_NEWS_SEEN_KEY, String(activeEntryPopupId));
+    activeEntryPopupId = null;
+  }
+  syncBodyModalLock();
+}
+
+function previewPopupNewsModal() {
+  fileToDataUrl('popup-news-image-file', (uploaded) => {
+    const draft = {
+      title: (document.getElementById('popup-news-title')?.value || '').trim(),
+      text: (document.getElementById('popup-news-text')?.value || '').trim(),
+      buttonText: (document.getElementById('popup-news-btn-text')?.value || '').trim() || 'Понятно',
+      image: uploaded || popupNewsConfig.image || ''
+    };
+    if (!draft.title && !draft.text && !draft.image) {
+      alert('Заполните заголовок, текст или выберите картинку для предпросмотра.');
+      return;
+    }
+    showEntryPopupModal(draft, true);
+  });
+}
+
+async function persistPopupNewsConfig() {
+  const valStr = JSON.stringify(popupNewsConfig);
+  const { data } = await _supabase.from('app_settings').select('id').eq('key', 'popup_news');
+  if (Array.isArray(data) && data.length > 0) {
+    const { error } = await _supabase.from('app_settings').update({ value: valStr }).eq('id', data[0].id);
+    if (error) throw error;
+  } else {
+    const { error } = await _supabase.from('app_settings').insert([{ key: 'popup_news', value: valStr }]);
+    if (error) throw error;
+  }
+}
+
+function savePopupNewsSettings() {
+  if (!isAdmin) return alert('Только админ может редактировать всплывающую новость.');
+  const enabled = Boolean(document.getElementById('popup-news-enabled')?.checked);
+  const title = (document.getElementById('popup-news-title')?.value || '').trim();
+  const text = (document.getElementById('popup-news-text')?.value || '').trim();
+  const buttonText = (document.getElementById('popup-news-btn-text')?.value || '').trim() || 'Понятно';
+  const showOnce = Boolean(document.getElementById('popup-news-once')?.checked);
+
+  fileToDataUrl('popup-news-image-file', async (uploaded) => {
+    const finalImage = uploaded || popupNewsConfig.image || '';
+    if (enabled && !title && !text && !finalImage) {
+      alert('Добавьте хотя бы заголовок, текст или картинку!');
+      return;
+    }
+
+    popupNewsConfig = {
+      id: String(Date.now()),
+      enabled,
+      title,
+      text,
+      image: finalImage,
+      buttonText,
+      showOnce
+    };
+
+    try {
+      await persistPopupNewsConfig();
+      syncPopupNewsAdminForm();
+      alert(enabled ? 'Всплывающая новость опубликована!' : 'Настройки сохранены (новость выключена).');
+    } catch (e) {
+      alert('Ошибка сохранения: ' + (e.message || e));
+    }
+  });
+}
+
+async function disablePopupNewsSettings() {
+  if (!isAdmin) return;
+  popupNewsConfig = { id: '', enabled: false, title: '', text: '', image: '', buttonText: 'Понятно', showOnce: true };
+  try {
+    await persistPopupNewsConfig();
+    syncPopupNewsAdminForm();
+    alert('Всплывающая новость отключена.');
+  } catch (e) {
+    alert('Ошибка: ' + (e.message || e));
+  }
+}
+
+async function loadAndMaybeShowPopupNews() {
+  try {
+    const { data } = await _supabase.from('app_settings').select('value').eq('key', 'popup_news');
+    if (Array.isArray(data) && data.length > 0 && data[0].value) {
+      const parsed = JSON.parse(data[0].value);
+      if (parsed && typeof parsed === 'object') {
+        popupNewsConfig = { ...popupNewsConfig, ...parsed };
+      }
+    }
+  } catch (e) {}
+
+  syncPopupNewsAdminForm();
+
+  // Не перекрываем окно входа в /admin
+  if (wantsAdmin) return;
+  if (!popupNewsConfig.enabled) return;
+  if (!popupNewsConfig.title && !popupNewsConfig.text && !popupNewsConfig.image) return;
+
+  if (popupNewsConfig.showOnce !== false) {
+    const seenId = localStorage.getItem(POPUP_NEWS_SEEN_KEY);
+    if (seenId && String(seenId) === String(popupNewsConfig.id)) return;
+  }
+
+  setTimeout(() => {
+    if (!document.querySelector('.match-modal.active')) {
+      showEntryPopupModal(popupNewsConfig, false);
+    }
+  }, 450);
+}
+
+/* ==========================================================================
+   ССЫЛКИ И ШЕРИНГ (ИГРОКИ, МАТЧИ, МЕДИА-ПОСТЫ, НОВОСТИ)
+   ========================================================================== */
+function getShareBaseUrl() {
+  return window.location.origin + '/';
+}
+
+let shareToastTimer = null;
+function showShareToast(message) {
+  let toast = document.getElementById('share-toast-el');
+  if (!toast) {
+    toast = document.createElement('div');
+    toast.id = 'share-toast-el';
+    toast.className = 'share-toast';
+    document.body.appendChild(toast);
+  }
+  toast.textContent = message || 'Ссылка скопирована!';
+  toast.classList.add('show');
+  clearTimeout(shareToastTimer);
+  shareToastTimer = setTimeout(() => toast.classList.remove('show'), 2100);
+}
+
+async function copyShareUrl(url, label) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(url);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = url;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    showShareToast(label ? `Ссылка скопирована (${label})` : 'Ссылка скопирована!');
+    try { tg?.HapticFeedback?.notificationOccurred?.('success'); } catch (e) {}
+  } catch (e) {
+    prompt('Скопируйте ссылку:', url);
+  }
+}
+
+function shareCurrentPlayerLink() {
+  if (!currentPlayerViewing || !currentPlayerViewing.id) return;
+  const ptab = (lastProfileTab && lastProfileTab !== 'details') ? `&ptab=${encodeURIComponent(lastProfileTab)}` : '';
+  const url = `${getShareBaseUrl()}?player=${encodeURIComponent(currentPlayerViewing.id)}${ptab}`;
+  copyShareUrl(url, currentPlayerViewing.name || 'Игрок');
+}
+
+function shareCurrentMatchLink() {
+  if (!currentMatchObject || !currentMatchObject.id) return;
+  const stab = (lastMatchSubTab && lastMatchSubTab !== 'overview') ? `&subtab=${encodeURIComponent(lastMatchSubTab)}` : '';
+  const url = `${getShareBaseUrl()}?match=${encodeURIComponent(currentMatchObject.id)}${stab}`;
+  copyShareUrl(url, `${currentMatchObject.team1 || ''} — ${currentMatchObject.team2 || ''}`);
+}
+
+function shareMediaPostLink(postId) {
+  const pid = currentPlayerId || currentPlayerViewing?.id;
+  if (!pid || !postId) return;
+  const url = `${getShareBaseUrl()}?player=${encodeURIComponent(pid)}&media=${encodeURIComponent(postId)}`;
+  copyShareUrl(url, 'Медиа-пост');
+}
+
+function shareNewsPostLink(postId) {
+  if (!postId) return;
+  const url = `${getShareBaseUrl()}?news=${encodeURIComponent(postId)}`;
+  copyShareUrl(url, 'Новость');
+}
+
+function scrollAndHighlightEl(el) {
+  if (!el) return;
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  el.classList.remove('deep-link-highlight');
+  void el.offsetWidth;
+  el.classList.add('deep-link-highlight');
+}
+
+let deepLinkHandled = false;
+
+function hydrateFromLocalCache() {
+  let hydrated = false;
+  try {
+    const cachedSquad = localStorage.getItem('topbin_cache_squad');
+    if (cachedSquad) {
+      const arr = JSON.parse(cachedSquad);
+      if (Array.isArray(arr) && arr.length > 0 && allSquad.length === 0) {
+        allSquad = arr;
+        const countEl = document.getElementById('header-squad-count');
+        if (countEl) countEl.innerText = `${allSquad.length} ${pluralizeRu(allSquad.length, 'игрок', 'игрока', 'игроков')}`;
+        renderSquadView();
+        hydrated = true;
+      }
+    }
+  } catch (e) {}
+
+  try {
+    const cachedMatches = localStorage.getItem('topbin_cache_matches');
+    if (cachedMatches) {
+      const arr = JSON.parse(cachedMatches);
+      if (Array.isArray(arr) && arr.length > 0 && allMatches.length === 0) {
+        allMatches = arr;
+        window.allMatches = allMatches;
+        renderMatches();
+        renderUpcomingWidget();
+        renderTeamStats();
+        hydrated = true;
+      }
+    }
+  } catch (e) {}
+
+  return hydrated;
+}
+
+function getDeepLinkParams() {
+  let matchId = urlParams.get('match');
+  let playerId = urlParams.get('player');
+  let mediaId = urlParams.get('media');
+  let newsId = urlParams.get('news');
+  let tabId = urlParams.get('tab');
+  const subtab = urlParams.get('subtab');
+  const ptab = urlParams.get('ptab');
+
+  const startParam = (window.Telegram?.WebApp?.initDataUnsafe?.start_param) || urlParams.get('tgWebAppStartParam') || '';
+  if (startParam && !matchId && !playerId && !newsId && !tabId) {
+    if (startParam.startsWith('match_')) matchId = startParam.slice(6);
+    else if (startParam.startsWith('player_')) playerId = startParam.slice(7);
+    else if (startParam.startsWith('news_')) newsId = startParam.slice(5);
+    else if (startParam.startsWith('tab_')) tabId = startParam.slice(4);
+  }
+  return { matchId, playerId, mediaId, newsId, tabId, subtab, ptab };
+}
+
+async function handleDeepLinkOnLoad() {
+  if (deepLinkHandled) return;
+  const { matchId, playerId, mediaId, newsId, tabId, subtab, ptab } = getDeepLinkParams();
+
+  if (tabId && ['details', 'matches', 'squad', 'top', 'news', 'profile', 'subscriptions'].includes(tabId)) {
+    switchMainTab(tabId);
+    if (!matchId && !playerId && !newsId) {
+      deepLinkHandled = true;
+      return;
+    }
+  }
+
+  if (!matchId && !playerId && !newsId) {
+    deepLinkHandled = true;
+    return;
+  }
+
+  if (matchId) {
+    const found = allMatches.find(m => String(m.id) === String(matchId));
+    if (found) {
+      deepLinkHandled = true;
+      openMatchModal(found.id);
+      if (subtab && MATCH_SUBTAB_ORDER.includes(subtab)) {
+        const idx = MATCH_SUBTAB_ORDER.indexOf(subtab);
+        const btn = document.querySelectorAll('#match-details-modal .modal-tab-btn')[idx];
+        switchMatchSubTab(subtab, btn);
+      }
+    }
+    return;
+  }
+
+  if (playerId) {
+    const foundP = allSquad.find(p => String(p.id) === String(playerId));
+    if (foundP) {
+      deepLinkHandled = true;
+      openPlayerProfile(foundP);
+      const targetPTab = mediaId ? 'media' : (ptab && PROFILE_TAB_ORDER.includes(ptab) ? ptab : null);
+      if (targetPTab) {
+        const idx = PROFILE_TAB_ORDER.indexOf(targetPTab);
+        const btn = document.querySelectorAll('#player-profile-modal .top-tab-btn')[idx];
+        switchProfileTab(targetPTab, btn);
+        if (mediaId) {
+          await loadMediaPosts(foundP.id);
+          setTimeout(() => scrollAndHighlightEl(document.getElementById(`media-post-${mediaId}`)), 120);
+        }
+      }
+    }
+    return;
+  }
+
+  if (newsId) {
+    deepLinkHandled = true;
+    const newsBtn = document.querySelectorAll('.bottom-nav .nav-item')[2];
+    switchMainTab('news', newsBtn);
+    const tryScroll = () => {
+      const el = document.getElementById(`news-post-${newsId}`);
+      if (el) {
+        scrollAndHighlightEl(el);
+        return true;
+      }
+      return false;
+    };
+    if (!tryScroll() && typeof window.fetchNewsPosts === 'function') {
+      await window.fetchNewsPosts();
+      setTimeout(tryScroll, 120);
+    }
+  }
+}
+
+/* ==========================================================================
+   ВКЛАДКА «ПРОФИЛЬ» И ВХОД ЧЕРЕЗ TELEGRAM
+   ========================================================================== */
+const TG_USER_STORAGE_KEY = 'topbin_tg_user';
+let tgBotUsername = '';
+
+async function loadTgBotUsername() {
+  try {
+    const { data } = await _supabase.from('app_settings').select('value').eq('key', 'tg_bot_username');
+    if (Array.isArray(data) && data.length > 0 && data[0].value) {
+      tgBotUsername = String(data[0].value).trim().replace(/^@/, '');
+    }
+  } catch (e) {}
+}
+
+async function saveTgBotUsernameFromProfile() {
+  if (!isAdmin) return;
+  const raw = (document.getElementById('admin-tg-bot-username')?.value || '').trim().replace(/^@/, '');
+  const { data } = await _supabase.from('app_settings').select('id').eq('key', 'tg_bot_username');
+  if (Array.isArray(data) && data.length > 0) {
+    await _supabase.from('app_settings').update({ value: raw }).eq('id', data[0].id);
+  } else {
+    await _supabase.from('app_settings').insert([{ key: 'tg_bot_username', value: raw }]);
+  }
+  tgBotUsername = raw;
+  showShareToast(raw ? `Бот @${raw} сохранён` : 'Имя бота очищено');
+  renderUserProfileTab();
+}
+
+function getCurrentTelegramUser() {
+  const webAppUser = window.Telegram?.WebApp?.initDataUnsafe?.user;
+  if (webAppUser && webAppUser.id) {
+    return { ...webAppUser, source: 'miniapp' };
+  }
+  try {
+    const saved = JSON.parse(localStorage.getItem(TG_USER_STORAGE_KEY) || 'null');
+    if (saved && saved.id) return { ...saved, source: 'web' };
+  } catch (e) {}
+  return null;
+}
+
+window.onTelegramAuth = function(user) {
+  if (!user || !user.id) return;
+  const cleanUser = {
+    id: Number(user.id),
+    first_name: user.first_name || '',
+    last_name: user.last_name || '',
+    username: user.username || '',
+    photo_url: user.photo_url || '',
+    auth_date: user.auth_date || Math.floor(Date.now() / 1000)
+  };
+  try { localStorage.setItem(TG_USER_STORAGE_KEY, JSON.stringify(cleanUser)); } catch (e) {}
+  if (cleanUser.id === ADMIN_TELEGRAM_ID) {
+    enableAdminSession(null, false);
+  }
+  showShareToast(`Добро пожаловать, ${cleanUser.first_name || 'игрок'}!`);
+  renderUserProfileTab();
+};
+
+function logoutTelegramUser() {
+  localStorage.removeItem(TG_USER_STORAGE_KEY);
+  if (isAdmin && !(window.Telegram?.WebApp?.initDataUnsafe?.user?.id === ADMIN_TELEGRAM_ID) && !sessionStorage.getItem(ADMIN_AUTH_STORAGE_KEY) && !localStorage.getItem(ADMIN_AUTH_STORAGE_KEY)) {
+    isAdmin = false;
+    applyAdminUIVisibility();
+  }
+  showShareToast('Вы вышли из профиля Telegram');
+  renderUserProfileTab();
+}
+
+async function renderUserProfileTab() {
+  const container = document.getElementById('user-profile-container');
+  if (!container) return;
+
+  if (!tgBotUsername) await loadTgBotUsername();
+
+  const tgUser = getCurrentTelegramUser();
+  const favCount = starredPlayers.length;
+  const activeSeason = getActiveSeasonName();
+
+  const tgIconSvg = `<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21.9 4.6c.3-1.2-.8-2.1-1.9-1.7L2.8 9.6c-1.2.5-1.1 2.2.1 2.6l4.4 1.4 1.7 5.3c.3 1 1.6 1.3 2.3.5l2.5-2.6 4.7 3.4c.9.7 2.2.2 2.4-.9l3-14.7zM9.2 13.4l8.3-5.2-6.6 6.6-.3 3.1-1.4-4.5z"/></svg>`;
+
+  if (tgUser) {
+    const fullName = [tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ') || 'Пользователь Telegram';
+    const initials = (tgUser.first_name ? tgUser.first_name[0] : 'T').toUpperCase();
+    const isOwner = Number(tgUser.id) === ADMIN_TELEGRAM_ID;
+    const roleLabel = isOwner ? 'Администратор TopBin' : 'Участник TopBin';
+    const sourceLabel = tgUser.source === 'miniapp' ? 'Вход через Telegram Mini App' : 'Вход через Telegram';
+
+    container.innerHTML = `
+      <div class="user-profile-card">
+        <div class="user-tg-header">
+          <div class="user-tg-avatar">
+            ${tgUser.photo_url ? `<img src="${escapeAttr(tgUser.photo_url)}" alt="">` : `<span>${initials}</span>`}
+          </div>
+          <div style="min-width:0; flex:1;">
+            <div class="user-tg-name">${escapeAttr(fullName)}</div>
+            <div class="user-tg-meta">${tgUser.username ? '@' + escapeAttr(tgUser.username) + ' • ' : ''}ID: ${tgUser.id}</div>
+            <span class="user-tg-role-pill">${roleLabel}</span>
+          </div>
+        </div>
+
+        <div class="user-profile-stats-row">
+          <div class="user-profile-stat-box clickable-card" onclick="handleSubscriptionsTabClick(document.querySelectorAll('.bottom-nav .nav-item')[1])">
+            <div class="user-profile-stat-val">${favCount}</div>
+            <div class="user-profile-stat-lbl">Избранных игроков</div>
+          </div>
+          <div class="user-profile-stat-box">
+            <div class="user-profile-stat-val">${activeSeason}</div>
+            <div class="user-profile-stat-lbl">Текущий сезон</div>
+          </div>
+        </div>
+
+        <div style="margin-top:14px; font-size:12px; color:var(--hint); font-weight:600;">${sourceLabel}</div>
+        ${tgUser.source === 'web' ? `<button type="button" class="cancel-btn" style="margin-top:12px;" onclick="logoutTelegramUser()">Выйти из Telegram</button>` : ''}
+      </div>
+    `;
+    return;
+  }
+
+  // Пользователь не авторизован (веб-браузер)
+  const adminBotConfigHtml = isAdmin ? `
+    <div class="user-profile-card">
+      <div class="sofa-field-label" style="margin-top:0;">Настройка Telegram Login (только для админа)</div>
+      <div style="font-size:12px; color:var(--hint); margin-bottom:8px; line-height:1.4;">
+        Укажите @username вашего Telegram-бота (и привяжите домен через <strong>/setdomain</strong> в @BotFather), чтобы на сайте работала официальная кнопка входа Telegram.
+      </div>
+      <div class="sofa-two-inputs">
+        <input type="text" id="admin-tg-bot-username" value="${escapeAttr(tgBotUsername)}" placeholder="например, topbin_bot">
+        <button type="button" class="form-btn" style="margin-top:5px;" onclick="saveTgBotUsernameFromProfile()">Сохранить бота</button>
+      </div>
+    </div>
+  ` : '';
+
+  container.innerHTML = `
+    <div class="user-profile-card user-tg-login-box">
+      <div class="user-tg-login-icon">${tgIconSvg}</div>
+      <h3 class="user-tg-login-title">Вход через Telegram</h3>
+      <p class="user-tg-login-desc">Войдите через свой аккаунт Telegram, чтобы видеть профиль, статус и избранных игроков. В Telegram Mini App вход выполняется автоматически.</p>
+      <div id="tg-login-widget-wrap" class="tg-login-widget-wrap"></div>
+      ${tgBotUsername
+        ? `<a class="tg-open-bot-btn" href="https://t.me/${encodeURIComponent(tgBotUsername)}" target="_blank" rel="noopener">Открыть в Telegram (@${escapeAttr(tgBotUsername)})</a>`
+        : `<div style="font-size:12.5px; color:var(--hint); font-weight:600;">Чтобы включить кнопку входа на сайте, укажите имя бота в админке (или откройте портал через Telegram Mini App).</div>`
+      }
+    </div>
+    ${adminBotConfigHtml}
+  `;
+
+  if (tgBotUsername) {
+    const widgetWrap = document.getElementById('tg-login-widget-wrap');
+    if (widgetWrap) {
+      const s = document.createElement('script');
+      s.async = true;
+      s.src = 'https://telegram.org/js/telegram-widget.js?22';
+      s.setAttribute('data-telegram-login', tgBotUsername);
+      s.setAttribute('data-size', 'large');
+      s.setAttribute('data-radius', '12');
+      s.setAttribute('data-onauth', 'onTelegramAuth(user)');
+      s.setAttribute('data-request-access', 'write');
+      widgetWrap.appendChild(s);
+    }
+  }
+}
