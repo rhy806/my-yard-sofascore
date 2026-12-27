@@ -6046,3 +6046,29 @@ html.tg-fullscreen .bottom-nav {
   opacity: 0.88;
   vertical-align: -1px !important;
 }
+
+
+/* VIEWER ROSTER COMPACT LEFT ALIGNMENT */
+#viewer-roster .player-left {
+  gap: 10px;
+}
+
+#viewer-roster .player-left > div:first-child {
+  flex: 0 0 22px;
+  width: 22px;
+  text-align: center;
+}
+
+#viewer-roster .player-left > div:last-child {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+#viewer-roster .player-info-name,
+#viewer-roster .player-info-meta {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
