@@ -5290,9 +5290,13 @@ function renderMediaFeed() {
             ${shareBtnHtml}
           </div>
         </div>
+        <div class="post-social-slot" id="social-media-${post.id}"></div>
       </div>
     `;
   }).join('');
+  if (typeof loadPostSocialForType === 'function') {
+    loadPostSocialForType('media', mediaPosts.map(p => String(p.id)));
+  }
 }
 
 async function saveMediaPost() {
@@ -5483,9 +5487,13 @@ window.renderNewsFeed = function() {
           ${adminButtonsHtml}
           <div class="news-post-date-right">${displayDate}</div>
         </div>
+        <div class="post-social-slot" id="social-news-${post.id}"></div>
       </article>
     `;
   }).join('');
+  if (typeof loadPostSocialForType === 'function') {
+    loadPostSocialForType('news', data.map(p => String(p.id)));
+  }
 };
 
 window.saveNewsPost = async function() {
@@ -6065,10 +6073,10 @@ window.addEventListener('DOMContentLoaded', () => {
       if (root.parentNode && !SKIP_TAGS.has(root.parentNode.nodeName)) replaceTextNode(root);
       return;
     }
-    if (root.nodeType !== 1 || SKIP_TAGS.has(root.nodeName)) return;
+    if (root.nodeType !== 1 || SKIP_TAGS.has(root.nodeName) || (root.classList && (root.classList.contains('tg-reaction-emoji') || root.classList.contains('tg-reaction-picker')))) return;
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
       acceptNode(n) {
-        if (!n.parentNode || SKIP_TAGS.has(n.parentNode.nodeName)) return NodeFilter.FILTER_REJECT;
+        if (!n.parentNode || SKIP_TAGS.has(n.parentNode.nodeName) || (n.parentNode.closest && n.parentNode.closest('.tg-reaction-emoji, .tg-reaction-picker'))) return NodeFilter.FILTER_REJECT;
         return NodeFilter.FILTER_ACCEPT;
       }
     });
@@ -7254,4 +7262,277 @@ async function renderUserProfileTab() {
       widgetWrap.appendChild(s);
     }
   }
+}
+
+/* ==========================================================================
+   РЕАКЦИИ И КОММЕНТАРИИ КАК В TELEGRAM (НОВОСТИ И МЕДИА-ПОСТЫ)
+   ========================================================================== */
+const TG_REACTION_CHOICES = ['🔥', '❤️', '👍', '👏', '😂', '😮', '⚽'];
+const postReactionsCache = {}; // key: `${type}:${id}` -> array of rows
+const postCommentsCache = {};  // key: `${type}:${id}` -> array of rows
+const openCommentDrawers = new Set();
+
+function socialKey(type, id) {
+  return `${type}:${String(id)}`;
+}
+
+function goToTelegramLoginFromSocial() {
+  closeAllModals();
+  switchMainTab('profile', document.getElementById('profile-nav-btn'));
+}
+
+async function loadPostSocialForType(targetType, ids) {
+  if (!Array.isArray(ids) || ids.length === 0) return;
+  const cleanIds = ids.map(String);
+
+  try {
+    const [reactRes, commRes] = await Promise.all([
+      _supabase.from('post_reactions').select('*').eq('target_type', targetType).in('target_id', cleanIds),
+      _supabase.from('post_comments').select('*').eq('target_type', targetType).in('target_id', cleanIds).order('created_at', { ascending: true })
+    ]);
+
+    cleanIds.forEach(id => {
+      postReactionsCache[socialKey(targetType, id)] = [];
+      postCommentsCache[socialKey(targetType, id)] = [];
+    });
+
+    if (Array.isArray(reactRes.data)) {
+      reactRes.data.forEach(r => {
+        const k = socialKey(targetType, r.target_id);
+        if (!postReactionsCache[k]) postReactionsCache[k] = [];
+        postReactionsCache[k].push(r);
+      });
+    }
+
+    if (Array.isArray(commRes.data)) {
+      commRes.data.forEach(c => {
+        const k = socialKey(targetType, c.target_id);
+        if (!postCommentsCache[k]) postCommentsCache[k] = [];
+        postCommentsCache[k].push(c);
+      });
+    }
+
+    cleanIds.forEach(id => renderPostSocialSlot(targetType, id));
+  } catch (e) {
+    console.error('Ошибка загрузки реакций/комментариев:', e);
+  }
+}
+
+function renderPostSocialSlot(targetType, targetId, popEmoji = null) {
+  const slot = document.getElementById(`social-${targetType}-${targetId}`);
+  if (!slot) return;
+
+  const key = socialKey(targetType, targetId);
+  const reactions = postReactionsCache[key] || [];
+  const comments = postCommentsCache[key] || [];
+  const me = getCurrentTelegramUser();
+  const myId = me ? Number(me.id) : null;
+  const isDrawerOpen = openCommentDrawers.has(key);
+
+  // Группируем реакции по эмодзи
+  const grouped = new Map();
+  reactions.forEach(r => {
+    const cur = grouped.get(r.emoji) || { count: 0, mine: false };
+    cur.count += 1;
+    if (myId && Number(r.tg_user_id) === myId) cur.mine = true;
+    grouped.set(r.emoji, cur);
+  });
+
+  const pillsHtml = Array.from(grouped.entries()).map(([em, info]) => `
+    <button type="button" class="tg-reaction-pill ${info.mine ? 'active' : ''} ${popEmoji === em ? 'pop' : ''}" onclick="togglePostReaction('${targetType}', '${targetId}', '${em}')">
+      <span class="tg-reaction-emoji">${em}</span>
+      <span>${info.count}</span>
+    </button>
+  `).join('');
+
+  const pickerItemsHtml = TG_REACTION_CHOICES.map(em => {
+    const mine = grouped.get(em)?.mine;
+    return `<button type="button" class="tg-reaction-pick-item ${mine ? 'active' : ''}" onclick="togglePostReaction('${targetType}', '${targetId}', '${em}')">${em}</button>`;
+  }).join('');
+
+  const commentsListHtml = comments.length === 0
+    ? `<div style="font-size:12px; color:var(--hint); padding:4px 2px;">Комментариев пока нет. Будьте первым!</div>`
+    : comments.map(c => {
+        const initials = (c.tg_user_name ? c.tg_user_name[0] : 'T').toUpperCase();
+        const canDel = isAdmin || (myId && Number(c.tg_user_id) === myId);
+        const timeStr = c.created_at ? formatSupabaseDate(c.created_at) : '';
+        return `
+          <div class="tg-comment-item">
+            <div class="tg-comment-avatar">
+              ${c.tg_photo_url ? `<img src="${escapeAttr(c.tg_photo_url)}" alt="">` : `<span>${initials}</span>`}
+            </div>
+            <div class="tg-comment-body">
+              <div class="tg-comment-head">
+                <span class="tg-comment-author">${escapeAttr(c.tg_user_name)}${c.tg_username ? `<span class="tg-comment-handle">@${escapeAttr(c.tg_username)}</span>` : ''}</span>
+                <span class="tg-comment-time">${timeStr}</span>
+              </div>
+              <div class="tg-comment-text">${escapeAttr(c.content)}</div>
+            </div>
+            ${canDel ? `<button type="button" class="tg-comment-del" title="Удалить" onclick="deletePostComment('${targetType}', '${targetId}', ${c.id})">✕</button>` : ''}
+          </div>
+        `;
+      }).join('');
+
+  const composerHtml = me
+    ? `
+      <form class="tg-comment-form" onsubmit="submitPostComment(event, '${targetType}', '${targetId}')">
+        <input type="text" id="comment-input-${targetType}-${targetId}" placeholder="Написать комментарий..." maxlength="500" autocomplete="off">
+        <button type="submit" class="tg-comment-send-btn" title="Отправить" aria-label="Отправить">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
+        </button>
+      </form>
+    `
+    : `
+      <div class="tg-comment-login-prompt">
+        <span>Войдите через Telegram, чтобы комментировать</span>
+        <button type="button" class="tg-comment-login-btn" onclick="goToTelegramLoginFromSocial()">Войти</button>
+      </div>
+    `;
+
+  const commentIconSvg = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`;
+
+  slot.innerHTML = `
+    <div class="tg-social-bar">
+      <div class="tg-reactions-row">
+        ${pillsHtml}
+        <div class="tg-reaction-add-wrap">
+          <button type="button" class="tg-reaction-add-btn" title="Добавить реакцию" onclick="toggleReactionPicker(event, '${targetType}', '${targetId}')">+</button>
+          <div class="tg-reaction-picker" id="rpicker-${targetType}-${targetId}">${pickerItemsHtml}</div>
+        </div>
+      </div>
+
+      <button type="button" class="tg-comments-toggle-btn ${isDrawerOpen ? 'open' : ''}" onclick="togglePostCommentsDrawer('${targetType}', '${targetId}')">
+        ${commentIconSvg}
+        <span>${comments.length > 0 ? comments.length : 'Комментарии'}</span>
+      </button>
+    </div>
+
+    <div class="tg-comments-drawer ${isDrawerOpen ? 'open' : ''}" id="cdrawer-${targetType}-${targetId}">
+      <div class="tg-comments-list">${commentsListHtml}</div>
+      ${composerHtml}
+    </div>
+  `;
+}
+
+function toggleReactionPicker(e, targetType, targetId) {
+  if (e) e.stopPropagation();
+  const pickerId = `rpicker-${targetType}-${targetId}`;
+  document.querySelectorAll('.tg-reaction-picker.open').forEach(p => {
+    if (p.id !== pickerId) p.classList.remove('open');
+  });
+  const el = document.getElementById(pickerId);
+  if (el) el.classList.toggle('open');
+}
+
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.tg-reaction-add-wrap')) {
+    document.querySelectorAll('.tg-reaction-picker.open').forEach(p => p.classList.remove('open'));
+  }
+});
+
+function togglePostCommentsDrawer(targetType, targetId) {
+  const key = socialKey(targetType, targetId);
+  if (openCommentDrawers.has(key)) openCommentDrawers.delete(key);
+  else openCommentDrawers.add(key);
+  renderPostSocialSlot(targetType, targetId);
+  if (openCommentDrawers.has(key)) {
+    setTimeout(() => document.getElementById(`comment-input-${targetType}-${targetId}`)?.focus(), 60);
+  }
+}
+
+async function togglePostReaction(targetType, targetId, emoji) {
+  document.querySelectorAll('.tg-reaction-picker.open').forEach(p => p.classList.remove('open'));
+  const me = getCurrentTelegramUser();
+  if (!me || !me.id) {
+    showShareToast('Войдите через Telegram в разделе Профиль');
+    goToTelegramLoginFromSocial();
+    return;
+  }
+
+  const key = socialKey(targetType, targetId);
+  if (!postReactionsCache[key]) postReactionsCache[key] = [];
+  const list = postReactionsCache[key];
+  const myId = Number(me.id);
+  const existingIdx = list.findIndex(r => Number(r.tg_user_id) === myId && r.emoji === emoji);
+
+  try { tg?.HapticFeedback?.selectionChanged?.(); } catch (e) {}
+
+  if (existingIdx >= 0) {
+    const removed = list.splice(existingIdx, 1)[0];
+    renderPostSocialSlot(targetType, targetId);
+    const { error } = await _supabase
+      .from('post_reactions')
+      .delete()
+      .eq('target_type', targetType)
+      .eq('target_id', String(targetId))
+      .eq('tg_user_id', myId)
+      .eq('emoji', emoji);
+    if (error && removed) {
+      list.push(removed);
+      renderPostSocialSlot(targetType, targetId);
+    }
+  } else {
+    const fullName = [me.first_name, me.last_name].filter(Boolean).join(' ') || me.username || 'Игрок';
+    const row = { target_type: targetType, target_id: String(targetId), emoji, tg_user_id: myId, tg_user_name: fullName };
+    list.push(row);
+    renderPostSocialSlot(targetType, targetId, emoji);
+    const { error } = await _supabase.from('post_reactions').insert([row]);
+    if (error) {
+      const idx = list.indexOf(row);
+      if (idx >= 0) list.splice(idx, 1);
+      renderPostSocialSlot(targetType, targetId);
+    }
+  }
+}
+
+async function submitPostComment(event, targetType, targetId) {
+  if (event) event.preventDefault();
+  const me = getCurrentTelegramUser();
+  if (!me || !me.id) {
+    goToTelegramLoginFromSocial();
+    return;
+  }
+  const input = document.getElementById(`comment-input-${targetType}-${targetId}`);
+  const text = (input?.value || '').trim();
+  if (!text) return;
+
+  input.disabled = true;
+  const fullName = [me.first_name, me.last_name].filter(Boolean).join(' ') || me.username || 'Пользователь';
+  const payload = {
+    target_type: targetType,
+    target_id: String(targetId),
+    tg_user_id: Number(me.id),
+    tg_user_name: fullName,
+    tg_username: me.username || '',
+    tg_photo_url: me.photo_url || '',
+    content: text
+  };
+
+  try {
+    const { data, error } = await _supabase.from('post_comments').insert([payload]).select('*');
+    if (error) throw error;
+    const key = socialKey(targetType, targetId);
+    if (!postCommentsCache[key]) postCommentsCache[key] = [];
+    postCommentsCache[key].push((data && data[0]) ? data[0] : { ...payload, id: Date.now(), created_at: new Date().toISOString() });
+    openCommentDrawers.add(key);
+    renderPostSocialSlot(targetType, targetId);
+    try { tg?.HapticFeedback?.impactOccurred?.('light'); } catch (e) {}
+  } catch (e) {
+    alert('Ошибка отправки комментария: ' + (e.message || e));
+    if (input) input.disabled = false;
+  }
+}
+
+async function deletePostComment(targetType, targetId, commentId) {
+  if (!confirm('Удалить комментарий?')) return;
+  const { error } = await _supabase.from('post_comments').delete().eq('id', commentId);
+  if (error) {
+    alert('Не удалось удалить: ' + error.message);
+    return;
+  }
+  const key = socialKey(targetType, targetId);
+  if (postCommentsCache[key]) {
+    postCommentsCache[key] = postCommentsCache[key].filter(c => String(c.id) !== String(commentId));
+  }
+  renderPostSocialSlot(targetType, targetId);
 }
