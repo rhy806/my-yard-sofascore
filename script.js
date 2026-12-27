@@ -5929,6 +5929,7 @@ window.addEventListener('DOMContentLoaded', () => {
   requestAnimationFrame(() => updateTabInkBar('.team-header .top-nav-tabs', true));
   initAdminAccessOnLoad();
   loadAndMaybeShowPopupNews();
+  loadTgBotUsername();
 });
 
 /* ==========================================================================
@@ -6899,30 +6900,50 @@ async function copyShareUrl(url, label) {
   }
 }
 
+function isInsideTelegramMiniApp() {
+  return detectClientPlatform() === 'miniapp' && Boolean(tgBotUsername);
+}
+
+function buildTgMiniAppLink(startParam) {
+  // Поддерживает как @bot_username (Main Mini App), так и bot_username/shortname
+  const cleanBot = String(tgBotUsername || '').trim().replace(/^@/, '').replace(/\/+$/, '');
+  return `https://t.me/${cleanBot}?startapp=${encodeURIComponent(startParam)}`;
+}
+
 function shareCurrentPlayerLink() {
   if (!currentPlayerViewing || !currentPlayerViewing.id) return;
-  const ptab = (lastProfileTab && lastProfileTab !== 'details') ? `&ptab=${encodeURIComponent(lastProfileTab)}` : '';
-  const url = `${getShareBaseUrl()}?player=${encodeURIComponent(currentPlayerViewing.id)}${ptab}`;
+  const pid = currentPlayerViewing.id;
+  const hasTab = lastProfileTab && lastProfileTab !== 'details';
+  const url = isInsideTelegramMiniApp()
+    ? buildTgMiniAppLink(hasTab ? `player_${pid}_${lastProfileTab}` : `player_${pid}`)
+    : `${getShareBaseUrl()}?player=${encodeURIComponent(pid)}${hasTab ? '&ptab=' + encodeURIComponent(lastProfileTab) : ''}`;
   copyShareUrl(url, currentPlayerViewing.name || 'Игрок');
 }
 
 function shareCurrentMatchLink() {
   if (!currentMatchObject || !currentMatchObject.id) return;
-  const stab = (lastMatchSubTab && lastMatchSubTab !== 'overview') ? `&subtab=${encodeURIComponent(lastMatchSubTab)}` : '';
-  const url = `${getShareBaseUrl()}?match=${encodeURIComponent(currentMatchObject.id)}${stab}`;
+  const mid = currentMatchObject.id;
+  const hasSub = lastMatchSubTab && lastMatchSubTab !== 'overview';
+  const url = isInsideTelegramMiniApp()
+    ? buildTgMiniAppLink(hasSub ? `match_${mid}_${lastMatchSubTab}` : `match_${mid}`)
+    : `${getShareBaseUrl()}?match=${encodeURIComponent(mid)}${hasSub ? '&subtab=' + encodeURIComponent(lastMatchSubTab) : ''}`;
   copyShareUrl(url, `${currentMatchObject.team1 || ''} — ${currentMatchObject.team2 || ''}`);
 }
 
 function shareMediaPostLink(postId) {
   const pid = currentPlayerId || currentPlayerViewing?.id;
   if (!pid || !postId) return;
-  const url = `${getShareBaseUrl()}?player=${encodeURIComponent(pid)}&media=${encodeURIComponent(postId)}`;
+  const url = isInsideTelegramMiniApp()
+    ? buildTgMiniAppLink(`media_${pid}_${postId}`)
+    : `${getShareBaseUrl()}?player=${encodeURIComponent(pid)}&media=${encodeURIComponent(postId)}`;
   copyShareUrl(url, 'Медиа-пост');
 }
 
 function shareNewsPostLink(postId) {
   if (!postId) return;
-  const url = `${getShareBaseUrl()}?news=${encodeURIComponent(postId)}`;
+  const url = isInsideTelegramMiniApp()
+    ? buildTgMiniAppLink(`news_${postId}`)
+    : `${getShareBaseUrl()}?news=${encodeURIComponent(postId)}`;
   copyShareUrl(url, 'Новость');
 }
 
@@ -6976,15 +6997,29 @@ function getDeepLinkParams() {
   let mediaId = urlParams.get('media');
   let newsId = urlParams.get('news');
   let tabId = urlParams.get('tab');
-  const subtab = urlParams.get('subtab');
-  const ptab = urlParams.get('ptab');
+  let subtab = urlParams.get('subtab');
+  let ptab = urlParams.get('ptab');
 
   const startParam = (window.Telegram?.WebApp?.initDataUnsafe?.start_param) || urlParams.get('tgWebAppStartParam') || '';
   if (startParam && !matchId && !playerId && !newsId && !tabId) {
-    if (startParam.startsWith('match_')) matchId = startParam.slice(6);
-    else if (startParam.startsWith('player_')) playerId = startParam.slice(7);
-    else if (startParam.startsWith('news_')) newsId = startParam.slice(5);
-    else if (startParam.startsWith('tab_')) tabId = startParam.slice(4);
+    if (startParam.startsWith('match_')) {
+      const parts = startParam.slice(6).split('_');
+      matchId = parts[0];
+      if (parts[1]) subtab = parts[1];
+    } else if (startParam.startsWith('player_')) {
+      const parts = startParam.slice(7).split('_');
+      playerId = parts[0];
+      if (parts[1]) ptab = parts[1];
+    } else if (startParam.startsWith('media_')) {
+      const parts = startParam.slice(6).split('_');
+      playerId = parts[0];
+      mediaId = parts[1] || null;
+      ptab = 'media';
+    } else if (startParam.startsWith('news_')) {
+      newsId = startParam.slice(5);
+    } else if (startParam.startsWith('tab_')) {
+      tabId = startParam.slice(4);
+    }
   }
   return { matchId, playerId, mediaId, newsId, tabId, subtab, ptab };
 }
