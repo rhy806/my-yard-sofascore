@@ -7359,14 +7359,17 @@ function renderPostSocialSlot(targetType, targetId, popEmoji = null) {
         const initials = (c.tg_user_name ? c.tg_user_name[0] : 'T').toUpperCase();
         const canDel = isAdmin || (myId && Number(c.tg_user_id) === myId);
         const timeStr = c.created_at ? formatSupabaseDate(c.created_at) : '';
+        const safeUser = escapeAttr(c.tg_username || '');
+        const safeUid = Number(c.tg_user_id) || 0;
+        const openAttr = `onclick="openCommenterProfile('${safeUser}', ${safeUid})" title="Открыть профиль в Telegram"`;
         return `
           <div class="tg-comment-item">
-            <div class="tg-comment-avatar">
+            <div class="tg-comment-avatar clickable" ${openAttr}>
               ${c.tg_photo_url ? `<img src="${escapeAttr(c.tg_photo_url)}" alt="">` : `<span>${initials}</span>`}
             </div>
             <div class="tg-comment-body">
               <div class="tg-comment-head">
-                <span class="tg-comment-author">${escapeAttr(c.tg_user_name)}${c.tg_username ? `<span class="tg-comment-handle">@${escapeAttr(c.tg_username)}</span>` : ''}</span>
+                <span class="tg-comment-author clickable" ${openAttr}>${escapeAttr(c.tg_user_name)}${c.tg_username ? `<span class="tg-comment-handle">@${escapeAttr(c.tg_username)}</span>` : ''}</span>
                 <span class="tg-comment-time">${timeStr}</span>
               </div>
               <div class="tg-comment-text">${escapeAttr(c.content)}</div>
@@ -7538,4 +7541,27 @@ async function deletePostComment(targetType, targetId, commentId) {
     postCommentsCache[key] = postCommentsCache[key].filter(c => String(c.id) !== String(commentId));
   }
   renderPostSocialSlot(targetType, targetId);
+}
+
+function openCommenterProfile(username, tgUserId) {
+  const cleanUser = String(username || '').trim().replace(/^@/, '');
+  const webApp = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
+
+  if (cleanUser) {
+    const url = `https://t.me/${encodeURIComponent(cleanUser)}`;
+    if (webApp && typeof webApp.openTelegramLink === 'function' && detectClientPlatform() === 'miniapp') {
+      try {
+        webApp.openTelegramLink(url);
+        return;
+      } catch (e) {}
+    }
+    window.open(url, '_blank', 'noopener');
+    return;
+  }
+
+  if (tgUserId) {
+    window.location.href = `tg://user?id=${tgUserId}`;
+  } else {
+    showShareToast('У пользователя не указан @username в Telegram');
+  }
 }

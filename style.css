@@ -5760,3 +5760,13 @@ html.has-liquid-nav .bottom-nav .nav-item.scrub-hover svg {
   cursor: pointer;
   flex-shrink: 0;
 }
+
+.tg-comment-avatar.clickable,
+.tg-comment-author.clickable {
+  cursor: pointer;
+}
+
+.tg-comment-author.clickable:hover {
+  color: var(--brand-text);
+  text-decoration: underline;
+}
