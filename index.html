@@ -545,6 +545,59 @@
         </div>
       </div>
 
+      <!-- 7. ВЫДАЧА РОЛЕЙ ПОЛЬЗОВАТЕЛЯМ -->
+      <div class="card" id="card-roles-admin">
+        <div class="card-accordion-header" onclick="toggleAccordion('card-roles-admin')">
+          <h4>🛡️ Выдача ролей пользователям</h4>
+          <div class="accordion-icon">▼</div>
+        </div>
+
+        <div class="card-body">
+          <div class="sofa-hint-note" style="margin-bottom:10px;">
+            Назначьте роль по Telegram ID (или выберите из списка активных пользователей из комментариев).
+          </div>
+
+          <label class="sofa-field-label" for="role-known-user-select">Выбрать из активных пользователей (необязательно)</label>
+          <select id="role-known-user-select" onchange="onSelectKnownUserForRole()">
+            <option value="">— Выберите пользователя или введите ID вручную —</option>
+          </select>
+
+          <div class="sofa-two-inputs">
+            <div>
+              <label class="sofa-field-label" for="role-tg-id-input">Telegram ID</label>
+              <input type="number" id="role-tg-id-input" placeholder="например, 123456789">
+            </div>
+            <div>
+              <label class="sofa-field-label" for="role-name-input">Имя / @username</label>
+              <input type="text" id="role-name-input" placeholder="Имя пользователя">
+            </div>
+          </div>
+
+          <label class="sofa-field-label" for="role-type-select">Роль (шаблон прав)</label>
+          <select id="role-type-select" onchange="applyRoleDefaultPermissions()">
+            <option value="junior_mod">Младший модератор</option>
+            <option value="mod">Модератор</option>
+            <option value="junior_admin">Младший администратор</option>
+          </select>
+
+          <label class="sofa-field-label" style="margin-top:10px;">Права доступа (настройте вручную):</label>
+          <div class="role-perms-grid" id="role-perms-checkboxes">
+            <label class="role-perm-check"><input type="checkbox" data-perm="comments" checked><span>Удаление комментариев</span></label>
+            <label class="role-perm-check"><input type="checkbox" data-perm="news"><span>Новости и медиа-посты</span></label>
+            <label class="role-perm-check"><input type="checkbox" data-perm="matches"><span>Матчи и расстановки</span></label>
+            <label class="role-perm-check"><input type="checkbox" data-perm="squad"><span>Состав и профили игроков</span></label>
+            <label class="role-perm-check"><input type="checkbox" data-perm="trophies"><span>Награды игроков</span></label>
+            <label class="role-perm-check"><input type="checkbox" data-perm="seasons"><span>Управление сезонами</span></label>
+            <label class="role-perm-check"><input type="checkbox" data-perm="popup"><span>Всплывающие новости</span></label>
+            <label class="role-perm-check"><input type="checkbox" data-perm="roles"><span>Выдача ролей</span></label>
+          </div>
+
+          <button type="button" class="form-btn" style="margin-top:10px;" onclick="assignUserRoleFromAdmin()">Выдать / Сохранить роль</button>
+
+          <div id="admin-roles-list" style="margin-top:12px;"></div>
+        </div>
+      </div>
+
     </div>
   </main>
 

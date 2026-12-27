@@ -4030,11 +4030,9 @@ button.cancel-btn {
 [data-theme="light"] .sofa-topbar {
   box-shadow: 0 1px 0 rgba(15, 23, 42, 0.08), 0 2px 8px rgba(15, 23, 42, 0.05);
 }
-[data-theme="light"] .sofa-brand-mark,
-[data-theme="light"] .news-author-badge {
-  background: #0e0c14;
-  border-radius: 8px;
-  padding: 3px;
+[data-theme="light"] .sofa-brand-mark {
+  background: transparent;
+  padding: 0;
 }
 [data-theme="light"] .card,
 [data-theme="light"] .sofa-modal-dialog {
@@ -5769,4 +5767,100 @@ html.has-liquid-nav .bottom-nav .nav-item.scrub-hover svg {
 .tg-comment-author.clickable:hover {
   color: var(--brand-text);
   text-decoration: underline;
+}
+
+
+/* USER ROLES BADGES & ADMIN LIST */
+.role-pill-junior_mod {
+  background: rgba(56, 189, 248, 0.16) !important;
+  color: #38bdf8 !important;
+}
+.role-pill-mod {
+  background: rgba(16, 185, 129, 0.16) !important;
+  color: #34d399 !important;
+}
+.role-pill-junior_admin {
+  background: rgba(245, 158, 11, 0.18) !important;
+  color: #fbbf24 !important;
+}
+[data-theme="light"] .role-pill-junior_mod { color: #0284c7 !important; }
+[data-theme="light"] .role-pill-mod { color: #059669 !important; }
+[data-theme="light"] .role-pill-junior_admin { color: #b45309 !important; }
+
+.tg-comment-role-tag {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  vertical-align: 1px;
+  background: var(--brand-soft);
+  color: var(--brand-text);
+}
+
+.admin-role-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--card-inner);
+  border: 1px solid var(--border-subtle);
+  margin-bottom: 8px;
+}
+
+.role-perms-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.role-perm-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--card-inner);
+  border: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.role-perm-check:hover {
+  border-color: var(--brand);
+  background: var(--card-hover);
+}
+
+.role-perm-check input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--brand);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.admin-role-perms-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.admin-role-perm-chip {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--card-bg);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
 }
