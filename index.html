@@ -63,8 +63,13 @@
         </div>
       </div>
 
+      <!-- ИНТЕРАКТИВНЫЙ БАННЕР (все вкладки клуба) -->
+      <div id="interactive-banner-slot-top" class="interactive-banner-slot" style="display:none;"></div>
+
       <!-- ВКЛАДКА 1: ДЕТАЛИ -->
       <div id="tab-details" class="tab-content active">
+        <!-- ИНТЕРАКТИВНЫЙ БАННЕР (главная вкладка Детали) -->
+        <div id="interactive-banner-slot-details" class="interactive-banner-slot" style="display:none;"></div>
         <div class="sofa-details-grid">
           <div class="sofa-col-main">
             <div class="sofa-block-header">
@@ -567,6 +572,49 @@
             <button type="button" class="form-btn sofa-btn-secondary" onclick="previewPopupNewsModal()">Предпросмотр</button>
           </div>
           <button type="button" class="cancel-btn" style="margin-top:8px;" onclick="disablePopupNewsSettings()">Выключить и очистить</button>
+        </div>
+      </div>
+
+      <!-- 6.5. ИНТЕРАКТИВНЫЙ БАННЕР -->
+      <div class="card" id="card-banner-admin">
+        <div class="card-accordion-header" onclick="toggleAccordion('card-banner-admin')">
+          <h4>🌟 Интерактивный баннер</h4>
+          <div class="accordion-icon">▼</div>
+        </div>
+
+        <div class="card-body">
+          <div id="banner-status-banner" class="season-status-banner">Статус: выключено</div>
+
+          <label class="admin-remember-row" style="margin-bottom:10px;">
+            <input type="checkbox" id="banner-enabled">
+            <span>Показывать баннер пользователям</span>
+          </label>
+
+          <label class="sofa-field-label" for="banner-text">Текст баннера</label>
+          <textarea id="banner-text" rows="2" placeholder="например, Подписывайся на наш Telegram-канал или смотри итоги тура!"></textarea>
+
+          <label class="sofa-field-label" for="banner-link">Ссылка при нажатии (необязательно)</label>
+          <input type="text" id="banner-link" placeholder="https://t.me/... или ?news=123">
+
+          <label class="sofa-field-label" for="banner-image-file">Изображение (необязательно)</label>
+          <input type="file" id="banner-image-file" accept="image/*" style="padding:8px;">
+          <div id="banner-img-preview-wrap" style="display:none; margin-top:8px;">
+            <img id="banner-img-preview" alt="" style="width:100%; max-height:160px; object-fit:cover; border-radius:8px; border:1px solid var(--border-subtle);">
+            <button type="button" class="cancel-btn" style="margin-top:6px;" onclick="clearInteractiveBannerImage()">Убрать изображение</button>
+          </div>
+
+          <label class="admin-remember-row" style="margin:10px 0 12px;">
+            <input type="checkbox" id="banner-all-tabs">
+            <span>Показывать на всех вкладках клуба (а не только в «Детали»)</span>
+          </label>
+
+          <div id="banner-admin-live-preview-wrap" style="display:none; margin-bottom:12px;">
+            <div class="sofa-field-label" style="margin-top:0;">Предпросмотр баннера</div>
+            <div id="banner-admin-live-preview"></div>
+          </div>
+
+          <button type="button" class="form-btn" onclick="saveInteractiveBannerSettings()">Сохранить и опубликовать</button>
+          <button type="button" class="cancel-btn" style="margin-top:8px;" onclick="disableInteractiveBannerSettings()">Выключить и очистить</button>
         </div>
       </div>
 

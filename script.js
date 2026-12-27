@@ -6136,6 +6136,9 @@ window.addEventListener('DOMContentLoaded', () => {
 
   requestAnimationFrame(() => updateTabInkBar('.team-header .top-nav-tabs', true));
   initAdminAccessOnLoad();
+  hydrateInteractiveBannerFromCache();
+  loadInteractiveBanner();
+  initInteractiveBannerAdminListeners();
   loadAndMaybeShowPopupNews();
   loadTgBotUsername();
   loadUserRoles();
@@ -7069,6 +7072,431 @@ async function loadAndMaybeShowPopupNews() {
       showEntryPopupModal(popupNewsConfig, false);
     }
   }, 450);
+}
+
+/* ==========================================================================
+   ИНТЕРАКТИВНЫЙ БАННЕР (ADMIN + VISITOR)
+   ========================================================================== */
+const INTERACTIVE_BANNER_CACHE_KEY = 'topbin_interactive_banner_cache';
+let interactiveBannerConfig = {
+  id: '',
+  enabled: false,
+  text: '',
+  link: '',
+  image: '',
+  placement: 'details'
+};
+let interactiveBannerDraftImage = null; // временное превью выбранного файла до сохранения
+
+function fileToBannerDataUrl(fileInputId, callback) {
+  const fileInput = document.getElementById(fileInputId);
+  if (fileInput && fileInput.files && fileInput.files[0]) {
+    const file = fileInput.files[0];
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      const original = e.target.result;
+      if (!file.type || !file.type.startsWith('image/') || file.type === 'image/gif' || file.type === 'image/svg+xml') {
+        callback(original);
+        return;
+      }
+      const img = new Image();
+      img.onload = function() {
+        try {
+          const MAX = 1080;
+          const scale = Math.min(1, MAX / Math.max(img.width, img.height));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const webp = canvas.toDataURL('image/webp', 0.86);
+          if (webp && webp.startsWith('data:image/webp')) {
+            callback(webp);
+          } else {
+            ctx.fillStyle = '#ffffff';
+            ctx.globalCompositeOperation = 'destination-over';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            callback(canvas.toDataURL('image/jpeg', 0.86));
+          }
+        } catch (err) {
+          callback(original);
+        }
+      };
+      img.onerror = function() { callback(original); };
+      img.src = original;
+    };
+    reader.readAsDataURL(file);
+  } else {
+    callback(null);
+  }
+}
+
+function normalizeBannerLink(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('?') || trimmed.startsWith('/') || trimmed.startsWith('#')) return trimmed;
+  if (/^(https?:\/\/|tg:\/\/|mailto:|tel:)/i.test(trimmed)) return trimmed;
+  if (/^[a-z0-9-]+(\.[a-z0-9-]+)+([/?#].*)?$/i.test(trimmed)) return 'https://' + trimmed;
+  return trimmed;
+}
+
+function formatBannerLinkLabel(raw) {
+  const url = normalizeBannerLink(raw);
+  if (!url) return '';
+  if (url.startsWith('?') || url.startsWith('/')) return 'Открыть в TopBin';
+  try {
+    const u = new URL(url);
+    const host = u.hostname.replace(/^www\./, '');
+    const path = u.pathname && u.pathname !== '/' ? u.pathname : '';
+    return host + (path.length > 28 ? path.slice(0, 28) + '…' : path);
+  } catch (e) {
+    return url;
+  }
+}
+
+function openInteractiveBannerLink(rawLink) {
+  const url = normalizeBannerLink(rawLink);
+  if (!url) return;
+
+  // Внутренние deep-link ссылки TopBin (?player=..., ?match=..., ?news=..., ?tab=...)
+  let internalSearch = '';
+  if (url.startsWith('?')) {
+    internalSearch = url;
+  } else if (url.startsWith('/?')) {
+    internalSearch = url.slice(1);
+  } else {
+    try {
+      const parsed = new URL(url);
+      if (parsed.origin === window.location.origin && parsed.search) {
+        internalSearch = parsed.search;
+      }
+    } catch (e) {}
+  }
+
+  if (internalSearch) {
+    try {
+      window.history.pushState({}, '', '/' + internalSearch);
+      if (typeof deepLinkHandled !== 'undefined') deepLinkHandled = false;
+      if (typeof handleDeepLinkOnLoad === 'function') handleDeepLinkOnLoad();
+      return;
+    } catch (e) {}
+  }
+
+  // Нативное открытие ссылок внутри Telegram Mini App
+  const tg = window.Telegram && window.Telegram.WebApp;
+  if (tg) {
+    try {
+      if (/^https?:\/\/(t\.me|telegram\.me)\//i.test(url) && typeof tg.openTelegramLink === 'function') {
+        tg.openTelegramLink(url);
+        return;
+      }
+      if (/^https?:\/\//i.test(url) && typeof tg.openLink === 'function') {
+        tg.openLink(url);
+        return;
+      }
+    } catch (e) {}
+  }
+
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
+
+function createBannerArrowSvg() {
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNS, 'svg');
+  svg.setAttribute('width', '16');
+  svg.setAttribute('height', '16');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2.4');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  const p1 = document.createElementNS(svgNS, 'line');
+  p1.setAttribute('x1', '7'); p1.setAttribute('y1', '17'); p1.setAttribute('x2', '17'); p1.setAttribute('y2', '7');
+  const p2 = document.createElementNS(svgNS, 'polyline');
+  p2.setAttribute('points', '7 7 17 7 17 17');
+  svg.appendChild(p1);
+  svg.appendChild(p2);
+  return svg;
+}
+
+function buildInteractiveBannerElement(cfg, isPreview = false) {
+  const text = String(cfg.text || '').trim();
+  const image = String(cfg.image || '').trim();
+  const link = normalizeBannerLink(cfg.link || '');
+  if (!text && !image) return null;
+
+  const el = document.createElement(link ? 'a' : 'div');
+  el.className = 'interactive-banner';
+  if (image) el.classList.add('has-image');
+  if (image && !text) el.classList.add('image-only');
+
+  if (link) {
+    el.classList.add('is-clickable');
+    el.href = link;
+    el.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      if (isPreview) return;
+      openInteractiveBannerLink(link);
+    });
+  }
+
+  if (image) {
+    const media = document.createElement('div');
+    media.className = 'interactive-banner-media';
+    const img = document.createElement('img');
+    img.src = image;
+    img.alt = text || 'Баннер';
+    img.loading = 'lazy';
+    media.appendChild(img);
+    el.appendChild(media);
+  }
+
+  if (text) {
+    const content = document.createElement('div');
+    content.className = 'interactive-banner-content';
+
+    const textWrap = document.createElement('div');
+    textWrap.className = 'interactive-banner-text-wrap';
+
+    const textEl = document.createElement('div');
+    textEl.className = 'interactive-banner-text';
+    textEl.textContent = text;
+    textWrap.appendChild(textEl);
+
+    content.appendChild(textWrap);
+
+    if (link) {
+      const arrow = document.createElement('span');
+      arrow.className = 'interactive-banner-arrow';
+      arrow.setAttribute('aria-hidden', 'true');
+      arrow.appendChild(createBannerArrowSvg());
+      content.appendChild(arrow);
+    }
+
+    el.appendChild(content);
+  } else if (link && image) {
+    const badge = document.createElement('span');
+    badge.className = 'interactive-banner-image-badge';
+    badge.setAttribute('aria-hidden', 'true');
+    badge.appendChild(createBannerArrowSvg());
+    el.appendChild(badge);
+  }
+
+  return el;
+}
+
+function renderInteractiveBanner() {
+  const slotTop = document.getElementById('interactive-banner-slot-top');
+  const slotDetails = document.getElementById('interactive-banner-slot-details');
+  if (slotTop) { slotTop.innerHTML = ''; slotTop.style.display = 'none'; }
+  if (slotDetails) { slotDetails.innerHTML = ''; slotDetails.style.display = 'none'; }
+
+  if (!interactiveBannerConfig.enabled) return;
+  const el = buildInteractiveBannerElement(interactiveBannerConfig, false);
+  if (!el) return;
+
+  const target = interactiveBannerConfig.placement === 'all' ? slotTop : slotDetails;
+  if (target) {
+    target.appendChild(el);
+    target.style.display = 'block';
+  }
+}
+
+function updateInteractiveBannerAdminPreview() {
+  const wrap = document.getElementById('banner-admin-live-preview-wrap');
+  const box = document.getElementById('banner-admin-live-preview');
+  if (!wrap || !box) return;
+
+  const draft = {
+    text: (document.getElementById('banner-text')?.value || '').trim(),
+    link: (document.getElementById('banner-link')?.value || '').trim(),
+    image: interactiveBannerDraftImage !== null ? interactiveBannerDraftImage : (interactiveBannerConfig.image || '')
+  };
+
+  box.innerHTML = '';
+  const el = buildInteractiveBannerElement(draft, true);
+  if (el) {
+    box.appendChild(el);
+    wrap.style.display = 'block';
+  } else {
+    wrap.style.display = 'none';
+  }
+}
+
+function syncInteractiveBannerAdminForm() {
+  const banner = document.getElementById('banner-status-banner');
+  const enEl = document.getElementById('banner-enabled');
+  const textEl = document.getElementById('banner-text');
+  const linkEl = document.getElementById('banner-link');
+  const allTabsEl = document.getElementById('banner-all-tabs');
+  const fileEl = document.getElementById('banner-image-file');
+  const prevWrap = document.getElementById('banner-img-preview-wrap');
+  const prevImg = document.getElementById('banner-img-preview');
+
+  interactiveBannerDraftImage = null;
+
+  if (enEl) enEl.checked = Boolean(interactiveBannerConfig.enabled);
+  if (textEl) textEl.value = interactiveBannerConfig.text || '';
+  if (linkEl) linkEl.value = interactiveBannerConfig.link || '';
+  if (allTabsEl) allTabsEl.checked = interactiveBannerConfig.placement === 'all';
+  if (fileEl) fileEl.value = '';
+
+  if (prevWrap && prevImg) {
+    if (interactiveBannerConfig.image) {
+      prevImg.src = interactiveBannerConfig.image;
+      prevWrap.style.display = 'block';
+    } else {
+      prevImg.src = '';
+      prevWrap.style.display = 'none';
+    }
+  }
+
+  if (banner) {
+    if (interactiveBannerConfig.enabled) {
+      const shortText = (interactiveBannerConfig.text || '').trim();
+      const label = shortText
+        ? (shortText.length > 36 ? shortText.slice(0, 36) + '…' : shortText)
+        : 'Изображение';
+      banner.textContent = `Статус: активно («${label}»)`;
+    } else {
+      banner.textContent = 'Статус: выключено';
+    }
+  }
+
+  updateInteractiveBannerAdminPreview();
+}
+
+function initInteractiveBannerAdminListeners() {
+  const textEl = document.getElementById('banner-text');
+  const linkEl = document.getElementById('banner-link');
+  const fileEl = document.getElementById('banner-image-file');
+  if (textEl) textEl.addEventListener('input', updateInteractiveBannerAdminPreview);
+  if (linkEl) linkEl.addEventListener('input', updateInteractiveBannerAdminPreview);
+  if (fileEl) {
+    fileEl.addEventListener('change', () => {
+      fileToBannerDataUrl('banner-image-file', (uploaded) => {
+        interactiveBannerDraftImage = uploaded;
+        const prevWrap = document.getElementById('banner-img-preview-wrap');
+        const prevImg = document.getElementById('banner-img-preview');
+        const effectiveImg = uploaded || interactiveBannerConfig.image || '';
+        if (prevWrap && prevImg) {
+          if (effectiveImg) {
+            prevImg.src = effectiveImg;
+            prevWrap.style.display = 'block';
+          } else {
+            prevImg.src = '';
+            prevWrap.style.display = 'none';
+          }
+        }
+        updateInteractiveBannerAdminPreview();
+      });
+    });
+  }
+}
+
+function clearInteractiveBannerImage() {
+  interactiveBannerConfig.image = '';
+  interactiveBannerDraftImage = '';
+  const fileEl = document.getElementById('banner-image-file');
+  if (fileEl) fileEl.value = '';
+  const prevWrap = document.getElementById('banner-img-preview-wrap');
+  const prevImg = document.getElementById('banner-img-preview');
+  if (prevWrap && prevImg) {
+    prevImg.src = '';
+    prevWrap.style.display = 'none';
+  }
+  updateInteractiveBannerAdminPreview();
+}
+
+async function persistInteractiveBannerConfig() {
+  const valStr = JSON.stringify(interactiveBannerConfig);
+  try { localStorage.setItem(INTERACTIVE_BANNER_CACHE_KEY, valStr); } catch (e) {}
+  const { data } = await _supabase.from('app_settings').select('id').eq('key', 'interactive_banner');
+  if (Array.isArray(data) && data.length > 0) {
+    const { error } = await _supabase.from('app_settings').update({ value: valStr }).eq('id', data[0].id);
+    if (error) throw error;
+  } else {
+    const { error } = await _supabase.from('app_settings').insert([{ key: 'interactive_banner', value: valStr }]);
+    if (error) throw error;
+  }
+}
+
+function saveInteractiveBannerSettings() {
+  if (!isAdmin) return alert('Только админ может редактировать интерактивный баннер.');
+  const enabled = Boolean(document.getElementById('banner-enabled')?.checked);
+  const text = (document.getElementById('banner-text')?.value || '').trim();
+  const link = (document.getElementById('banner-link')?.value || '').trim();
+  const placement = document.getElementById('banner-all-tabs')?.checked ? 'all' : 'details';
+
+  fileToBannerDataUrl('banner-image-file', async (uploaded) => {
+    const finalImage = uploaded || (interactiveBannerDraftImage === '' ? '' : (interactiveBannerConfig.image || ''));
+    if (enabled && !text && !finalImage) {
+      alert('Добавьте текст или загрузите изображение для баннера!');
+      return;
+    }
+
+    interactiveBannerConfig = {
+      id: String(Date.now()),
+      enabled,
+      text,
+      link,
+      image: finalImage,
+      placement
+    };
+
+    try {
+      await persistInteractiveBannerConfig();
+      recordStaffAction('popup');
+      syncInteractiveBannerAdminForm();
+      renderInteractiveBanner();
+      alert(enabled ? 'Интерактивный баннер опубликован!' : 'Настройки сохранены (баннер выключен).');
+    } catch (e) {
+      alert('Ошибка сохранения баннера: ' + (e.message || e));
+    }
+  });
+}
+
+async function disableInteractiveBannerSettings() {
+  if (!isAdmin) return;
+  interactiveBannerConfig = { id: '', enabled: false, text: '', link: '', image: '', placement: 'details' };
+  try {
+    await persistInteractiveBannerConfig();
+    recordStaffAction('popup');
+    syncInteractiveBannerAdminForm();
+    renderInteractiveBanner();
+    alert('Интерактивный баннер отключён.');
+  } catch (e) {
+    alert('Ошибка: ' + (e.message || e));
+  }
+}
+
+function hydrateInteractiveBannerFromCache() {
+  try {
+    const raw = localStorage.getItem(INTERACTIVE_BANNER_CACHE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      interactiveBannerConfig = { ...interactiveBannerConfig, ...parsed };
+      renderInteractiveBanner();
+    }
+  } catch (e) {}
+}
+
+async function loadInteractiveBanner() {
+  try {
+    const { data } = await _supabase.from('app_settings').select('value').eq('key', 'interactive_banner');
+    if (Array.isArray(data) && data.length > 0 && data[0].value) {
+      const parsed = JSON.parse(data[0].value);
+      if (parsed && typeof parsed === 'object') {
+        interactiveBannerConfig = { ...interactiveBannerConfig, ...parsed };
+        try { localStorage.setItem(INTERACTIVE_BANNER_CACHE_KEY, data[0].value); } catch (e) {}
+      }
+    }
+  } catch (e) {}
+
+  syncInteractiveBannerAdminForm();
+  renderInteractiveBanner();
 }
 
 /* ==========================================================================
@@ -8014,6 +8442,7 @@ function syncAdminCardsByPermissions() {
   cardDisplay('card-trophies-admin', canTrophies);
   cardDisplay('card-seasons-admin', canSeasons);
   cardDisplay('card-popup-news-admin', canPopup);
+  cardDisplay('card-banner-admin', canPopup);
   cardDisplay('card-roles-admin', canRoles);
   cardDisplay('card-all-accounts-admin', canRoles);
 
