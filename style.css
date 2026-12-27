@@ -6072,3 +6072,64 @@ html.tg-fullscreen .bottom-nav {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.tg-code-login-box {
+  max-width: 340px;
+  margin: 0 auto 14px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--card-inner);
+  border: 1px solid var(--border-subtle);
+}
+
+.tg-code-input-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.tg-code-input-row input {
+  flex: 1;
+  min-width: 0;
+  margin: 0 !important;
+  text-align: center;
+  font-size: 18px !important;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+}
+
+.tg-code-display {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--card-inner);
+  border: 1px solid var(--brand);
+  text-align: center;
+}
+
+.tg-code-digits {
+  font-size: 26px;
+  font-weight: 900;
+  letter-spacing: 0.22em;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.tg-login-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px auto;
+  max-width: 340px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--hint);
+}
+
+.tg-login-divider::before,
+.tg-login-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border-subtle);
+}

@@ -7375,7 +7375,12 @@ async function renderUserProfileTab() {
           </div>
         </div>
 
-        <div style="margin-top:14px; font-size:12px; color:var(--hint); font-weight:600;">${sourceLabel}</div>
+        <div style="margin-top:14px;">
+          <button type="button" class="form-btn sofa-btn-secondary" id="gen-web-code-btn" onclick="generateMiniAppWebLoginCode()">🔑 Получить код для входа на сайте (ПК)</button>
+          <div id="miniapp-web-code-box"></div>
+        </div>
+
+        <div style="margin-top:12px; font-size:12px; color:var(--hint); font-weight:600;">${sourceLabel}</div>
         ${tgUser.source === 'web' ? `<button type="button" class="cancel-btn" style="margin-top:12px;" onclick="logoutTelegramUser()">Выйти из Telegram</button>` : ''}
       </div>
     `;
@@ -7400,12 +7405,24 @@ async function renderUserProfileTab() {
     <div class="user-profile-card user-tg-login-box">
       <div class="user-tg-login-icon">${tgIconSvg}</div>
       <h3 class="user-tg-login-title">Вход через Telegram</h3>
-      <p class="user-tg-login-desc">Войдите через свой аккаунт Telegram, чтобы видеть профиль, статус и избранных игроков. В Telegram Mini App вход выполняется автоматически.</p>
+      <p class="user-tg-login-desc">Откройте Mini App в Telegram → раздел «Профиль» → нажмите «Получить код» и введите 6 цифр ниже:</p>
+
+      <div class="tg-code-login-box">
+        <form onsubmit="loginWithMiniAppCode(event)">
+          <div class="tg-code-input-row">
+            <input type="text" id="tg-onetime-code-input" inputmode="numeric" maxlength="7" placeholder="000000" autocomplete="one-time-code">
+            <button type="submit" class="form-btn" id="tg-code-submit-btn" style="width:auto; margin:0; padding:10px 16px; white-space:nowrap;">Войти</button>
+          </div>
+          <div id="tg-code-login-err" class="admin-auth-error" style="display:none; text-align:left;"></div>
+        </form>
+        ${tgBotUsername
+          ? `<a class="form-btn sofa-btn-secondary" style="display:inline-flex; width:100%; justify-content:center; padding:9px 14px; text-decoration:none; margin-top:10px;" href="https://t.me/${encodeURIComponent(tgBotUsername.split('/')[0])}?startapp=tab_profile" target="_blank" rel="noopener">Получить код в Telegram Mini App</a>`
+          : ''
+        }
+      </div>
+
+      <div class="tg-login-divider">или через виджет Telegram</div>
       <div id="tg-login-widget-wrap" class="tg-login-widget-wrap"></div>
-      ${tgBotUsername
-        ? `<a class="form-btn sofa-btn-secondary" style="display:inline-flex; width:auto; padding:9px 16px; text-decoration:none; margin-top:4px;" href="https://t.me/${encodeURIComponent(tgBotUsername.split('/')[0])}?startapp=tab_profile" target="_blank" rel="noopener">Открыть Mini App в Telegram</a>`
-        : `<div style="font-size:12.5px; color:var(--hint); font-weight:600;">Чтобы включить кнопку входа на сайте, укажите имя бота в админке (или откройте портал через Telegram Mini App).</div>`
-      }
     </div>
     ${adminBotConfigHtml}
   `;
@@ -8477,4 +8494,102 @@ function renderSubscribedPillsHtml(starredIds, closeUserModalFirst = false) {
       </button>
     `;
   }).join('');
+}
+
+/* ==========================================================================
+   ОДНОРАЗОВЫЙ 6-ЗНАЧНЫЙ КОД ВХОДА ИЗ TELEGRAM MINI APP НА САЙТ
+   ========================================================================== */
+async function generateMiniAppWebLoginCode() {
+  const me = getCurrentTelegramUser();
+  if (!me || !me.id) return alert('Сначала войдите в профиль Telegram.');
+  const btn = document.getElementById('gen-web-code-btn');
+  const box = document.getElementById('miniapp-web-code-box');
+  if (btn) btn.disabled = true;
+
+  const code = String(Math.floor(100000 + Math.random() * 900000));
+  const expiresAt = new Date(Date.now() + 5 * 60 * 1000).toISOString();
+
+  try {
+    const { error } = await _supabase.from('tg_login_codes').insert([{
+      code,
+      tg_user_id: Number(me.id),
+      first_name: me.first_name || '',
+      last_name: me.last_name || '',
+      username: me.username || '',
+      photo_url: me.photo_url || '',
+      expires_at: expiresAt
+    }]);
+    if (error) throw error;
+
+    const formatted = `${code.slice(0, 3)} ${code.slice(3)}`;
+    if (box) {
+      box.innerHTML = `
+        <div class="tg-code-display">
+          <div style="font-size:11.5px; color:var(--hint); font-weight:700; margin-bottom:4px;">Введите этот код на сайте (действует 5 мин):</div>
+          <div class="tg-code-digits">${formatted}</div>
+          <button type="button" class="form-btn" style="margin-top:10px; padding:8px 14px;" onclick="copyShareUrl('${code}', 'Код ${code}')">Скопировать код</button>
+        </div>
+      `;
+    }
+    try { tg?.HapticFeedback?.notificationOccurred?.('success'); } catch (e) {}
+  } catch (e) {
+    alert('Не удалось создать код: ' + (e.message || e));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function loginWithMiniAppCode(event) {
+  if (event) event.preventDefault();
+  const input = document.getElementById('tg-onetime-code-input');
+  const errEl = document.getElementById('tg-code-login-err');
+  const btn = document.getElementById('tg-code-submit-btn');
+  const showErr = (msg) => {
+    if (!errEl) return;
+    errEl.textContent = msg || '';
+    errEl.style.display = msg ? 'block' : 'none';
+  };
+  showErr('');
+
+  const code = (input?.value || '').replace(/\D/g, '');
+  if (code.length !== 6) {
+    showErr('Введите 6 цифр кода из Telegram Mini App.');
+    return;
+  }
+
+  if (btn) btn.disabled = true;
+  try {
+    const { data, error } = await _supabase
+      .from('tg_login_codes')
+      .select('*')
+      .eq('code', code);
+    if (error) throw error;
+    if (!Array.isArray(data) || data.length === 0) {
+      showErr('Код не найден или уже использован.');
+      return;
+    }
+
+    const row = data[0];
+    if (row.expires_at && new Date(row.expires_at).getTime() < Date.now()) {
+      await _supabase.from('tg_login_codes').delete().eq('code', code);
+      showErr('Срок действия кода истёк (5 минут). Получите новый код в Mini App.');
+      return;
+    }
+
+    // Удаляем одноразовый код после успешного входа
+    await _supabase.from('tg_login_codes').delete().eq('code', code);
+
+    window.onTelegramAuth({
+      id: Number(row.tg_user_id),
+      first_name: row.first_name || '',
+      last_name: row.last_name || '',
+      username: row.username || '',
+      photo_url: row.photo_url || '',
+      auth_date: Math.floor(Date.now() / 1000)
+    });
+  } catch (e) {
+    showErr('Ошибка проверки кода: ' + (e.message || e));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
