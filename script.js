@@ -6003,6 +6003,8 @@ window.addEventListener('DOMContentLoaded', () => {
   loadAndMaybeShowPopupNews();
   loadTgBotUsername();
   loadUserRoles();
+  registerCurrentTelegramUserOnLoad();
+  loadAllRegisteredAccounts();
 });
 
 /* ==========================================================================
@@ -7223,6 +7225,7 @@ window.onTelegramAuth = function(user) {
   if (cleanUser.id === ADMIN_TELEGRAM_ID) {
     enableAdminSession(null, false);
   }
+  registerTelegramUserVisit({ ...cleanUser, source: 'web' });
   showShareToast(`Добро пожаловать, ${cleanUser.first_name || 'игрок'}!`);
   renderUserProfileTab();
 };
@@ -7811,6 +7814,7 @@ function syncAdminCardsByPermissions() {
   cardDisplay('card-seasons-admin', canSeasons);
   cardDisplay('card-popup-news-admin', canPopup);
   cardDisplay('card-roles-admin', canRoles);
+  cardDisplay('card-all-accounts-admin', canRoles);
 
   const newsForm = document.getElementById('news-admin-form');
   if (newsForm) newsForm.style.display = canNews ? 'flex' : 'none';
@@ -8180,4 +8184,156 @@ async function removeUserRoleFromAdmin(uid) {
   } catch (e) {
     alert('Ошибка удаления роли: ' + (e.message || e));
   }
+}
+
+/* ==========================================================================
+   РЕГИСТРАЦИЯ И СПИСОК ВСЕХ TELEGRAM-АККАУНТОВ (tg_users)
+   ========================================================================== */
+let allRegisteredAccounts = [];
+
+async function registerTelegramUserVisit(userObj) {
+  if (!userObj || !userObj.id) return;
+  const uid = Number(userObj.id);
+  if (!uid) return;
+
+  try {
+    const { data: existing } = await _supabase
+      .from('tg_users')
+      .select('tg_user_id, visits_count')
+      .eq('tg_user_id', uid);
+
+    const nowIso = new Date().toISOString();
+    if (Array.isArray(existing) && existing.length > 0) {
+      await _supabase
+        .from('tg_users')
+        .update({
+          first_name: userObj.first_name || '',
+          last_name: userObj.last_name || '',
+          username: userObj.username || '',
+          photo_url: userObj.photo_url || '',
+          source: userObj.source || 'miniapp',
+          visits_count: (Number(existing[0].visits_count) || 1) + 1,
+          last_seen_at: nowIso
+        })
+        .eq('tg_user_id', uid);
+    } else {
+      await _supabase.from('tg_users').insert([{
+        tg_user_id: uid,
+        first_name: userObj.first_name || '',
+        last_name: userObj.last_name || '',
+        username: userObj.username || '',
+        photo_url: userObj.photo_url || '',
+        source: userObj.source || 'miniapp',
+        visits_count: 1,
+        first_seen_at: nowIso,
+        last_seen_at: nowIso
+      }]);
+    }
+  } catch (e) {}
+}
+
+function registerCurrentTelegramUserOnLoad() {
+  const me = getCurrentTelegramUser();
+  if (me && me.id) {
+    registerTelegramUserVisit(me);
+  }
+}
+
+async function loadAllRegisteredAccounts() {
+  try {
+    const { data, error } = await _supabase
+      .from('tg_users')
+      .select('*')
+      .order('last_seen_at', { ascending: false });
+    if (!error && Array.isArray(data)) {
+      allRegisteredAccounts = data;
+      // Дополняем выпадающий список выбора пользователя для выдачи ролей
+      const sel = document.getElementById('role-known-user-select');
+      if (sel && data.length > 0) {
+        const merged = new Map();
+        data.forEach(u => {
+          const full = [u.first_name, u.last_name].filter(Boolean).join(' ') || 'Без имени';
+          merged.set(String(u.tg_user_id), { id: String(u.tg_user_id), name: full, username: u.username || '' });
+        });
+        knownActiveUsers.forEach(u => {
+          if (!merged.has(String(u.id))) merged.set(String(u.id), u);
+        });
+        knownActiveUsers = Array.from(merged.values());
+        sel.innerHTML = '<option value="">— Выберите пользователя или введите ID вручную —</option>' +
+          knownActiveUsers.map(u => `<option value="${escapeAttr(u.id)}">${escapeAttr(u.name)}${u.username ? ' (@' + escapeAttr(u.username) + ')' : ''} — ID: ${escapeAttr(u.id)}</option>`).join('');
+      }
+    }
+  } catch (e) {}
+  renderAdminAllAccountsList();
+}
+
+function quickSelectAccountForRole(uid, fullName) {
+  const card = document.getElementById('card-roles-admin');
+  if (card && !card.classList.contains('open')) card.classList.add('open');
+  if (userRolesMap[String(uid)]) {
+    editUserRoleInAdmin(uid);
+  } else {
+    const idIn = document.getElementById('role-tg-id-input');
+    const nameIn = document.getElementById('role-name-input');
+    if (idIn) idIn.value = String(uid);
+    if (nameIn) nameIn.value = fullName || '';
+    card?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+}
+
+function renderAdminAllAccountsList() {
+  const box = document.getElementById('admin-all-accounts-list');
+  const pill = document.getElementById('admin-accounts-count-pill');
+  if (pill) pill.textContent = String(allRegisteredAccounts.length);
+  if (!box) return;
+
+  const q = (document.getElementById('admin-accounts-search')?.value || '').trim().toLowerCase();
+  const filtered = allRegisteredAccounts.filter(u => {
+    if (!q) return true;
+    const hay = `${u.first_name || ''} ${u.last_name || ''} ${u.username || ''} ${u.tg_user_id || ''}`.toLowerCase();
+    return hay.includes(q);
+  });
+
+  if (filtered.length === 0) {
+    box.innerHTML = `<div style="font-size:12.5px; color:var(--hint); padding:6px 2px;">${q ? 'Ничего не найдено' : 'Зарегистрированных аккаунтов пока нет'}</div>`;
+    return;
+  }
+
+  box.innerHTML = filtered.map(u => {
+    const fullName = [u.first_name, u.last_name].filter(Boolean).join(' ') || `Пользователь ${u.tg_user_id}`;
+    const initials = fullName[0] ? fullName[0].toUpperCase() : 'T';
+    const roleMeta = getUserRoleMeta(u.tg_user_id);
+    const roleBadge = roleMeta.key !== 'member'
+      ? `<span class="tg-comment-role-tag ${roleMeta.pillClass}">${roleMeta.shortLabel}</span>`
+      : '';
+    const srcLabel = u.source === 'web' ? 'Сайт' : 'Mini App';
+    const lastSeen = u.last_seen_at ? formatSupabaseDate(u.last_seen_at) : '—';
+
+    const safeNameAttr = escapeAttr(fullName).replace(/'/g, "\\'");
+    const safeUserAttr = escapeAttr(u.username || '').replace(/'/g, "\\'");
+    const safePhotoAttr = escapeAttr(u.photo_url || '').replace(/'/g, "\\'");
+
+    return `
+      <div class="admin-account-row">
+        <div class="user-tg-avatar" style="width:42px; height:42px; font-size:15px; cursor:pointer;" onclick="openTopBinUserProfileModal(${Number(u.tg_user_id)}, '${safeNameAttr}', '${safeUserAttr}', '${safePhotoAttr}')">
+          ${u.photo_url ? `<img src="${escapeAttr(u.photo_url)}" alt="">` : `<span>${initials}</span>`}
+        </div>
+        <div style="min-width:0; flex:1;">
+          <div style="font-size:13.5px; font-weight:800; color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+            ${escapeAttr(fullName)}${roleBadge}
+          </div>
+          <div style="font-size:11.5px; color:var(--hint); margin-top:2px;">
+            ${u.username ? '@' + escapeAttr(u.username) + ' • ' : ''}ID: ${u.tg_user_id} • ${srcLabel}
+          </div>
+          <div style="font-size:11px; color:var(--hint); margin-top:2px;">
+            Визитов: ${u.visits_count || 1} • Вход: ${lastSeen}
+          </div>
+        </div>
+        <div class="admin-account-actions">
+          <button type="button" class="edit-btn" onclick="openTopBinUserProfileModal(${Number(u.tg_user_id)}, '${safeNameAttr}', '${safeUserAttr}', '${safePhotoAttr}')">Профиль</button>
+          ${Number(u.tg_user_id) !== ADMIN_TELEGRAM_ID ? `<button type="button" class="edit-btn" onclick="quickSelectAccountForRole('${u.tg_user_id}', '${safeNameAttr}')">Роль</button>` : ''}
+        </div>
+      </div>
+    `;
+  }).join('');
 }
