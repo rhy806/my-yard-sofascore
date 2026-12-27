@@ -3381,11 +3381,23 @@ function addTrophyFromAdmin() {
   const player = allSquad.find(p => String(p.id) === String(pid));
   if (!player) return;
 
+  const wasNewTrophy = (editingAdminTrophyIdx === null);
   savePlayerAward(player, {
     editIndex: editingAdminTrophyIdx,
     title, season, icon, count, description,
     fileInputId: 'admin-trophy-image-file',
-    onDone: () => cancelAdminTrophyEdit()
+    onDone: () => {
+      recordStaffAction('trophies');
+      if (wasNewTrophy && document.getElementById('notify-tg-trophy')?.checked) {
+        dispatchTelegramNotification({
+          type: 'trophy',
+          players: [{ id: player.id, name: player.name }],
+          trophyTitle: title,
+          trophySeason: season
+        });
+      }
+      cancelAdminTrophyEdit();
+    }
   });
 }
 
@@ -5028,12 +5040,31 @@ async function saveMatch() {
     const res = await _supabase.from('matches').update(payload).eq('id', editingMatchId);
     error = res.error;
   } else {
-    const res = await _supabase.from('matches').insert([payload]);
+    const res = await _supabase.from('matches').insert([payload]).select('id');
     error = res.error;
+    if (!error && res.data && res.data[0]?.id) {
+      payload._savedId = res.data[0].id;
+    }
   }
 
   if (error) alert('Ошибка сохранения матча: ' + error.message);
   else {
+    const notifyMatchChecked = Boolean(document.getElementById('notify-tg-match')?.checked);
+    const savedMatchId = editingMatchId || payload._savedId || null;
+    if (notifyMatchChecked && (payload.status === 'upcoming_roster' || payload.status === 'upcoming_lineup' || payload.status === 'finished')) {
+      triggerMatchTelegramNotification({
+        matchId: savedMatchId,
+        status: payload.status,
+        team1: payload.team1,
+        team2: payload.team2,
+        score: payload.score,
+        matchDate: payload.match_date,
+        bestPlayer: payload.best_player,
+        lineup1: adminLineup1,
+        lineup2: adminLineup2
+      });
+    }
+    recordStaffAction('matches');
     await applyMatchGoalsAssistsDeltaToSquad(prevMatch, payload, matchSeason);
     resetMatchForm();
     await loadSquad();
@@ -5447,8 +5478,17 @@ async function saveMediaPost() {
       src: selectedMediaBase64 || null,
       caption: caption || null
     };
-    const { error } = await supabaseClient.from(MEDIA_TABLE).insert([newPost]);
+    const { data: mData, error } = await supabaseClient.from(MEDIA_TABLE).insert([newPost]).select('id');
     if (error) return alert('Ошибка публикации: ' + error.message);
+    recordStaffAction('news');
+    if (document.getElementById('notify-tg-media')?.checked && currentPlayerViewing) {
+      dispatchTelegramNotification({
+        type: 'media',
+        postId: (mData && mData[0]?.id) || null,
+        players: [{ id: currentPlayerViewing.id, name: currentPlayerViewing.name }],
+        caption
+      });
+    }
   }
 
   selectedMediaBase64 = null;
@@ -5639,8 +5679,15 @@ window.saveNewsPost = async function() {
     mediaFiles
   };
 
-  await supabaseClient.from('news').insert([newPost]);
+  const newsRes = await supabaseClient.from('news').insert([newPost]).select('id');
   recordStaffAction('news');
+  if (document.getElementById('notify-tg-news')?.checked) {
+    dispatchTelegramNotification({
+      type: 'news',
+      postId: (newsRes?.data && newsRes.data[0]?.id) || null,
+      caption
+    });
+  }
   await window.fetchNewsPosts();
 
   if (captionInput) captionInput.value = '';
@@ -8591,5 +8638,93 @@ async function loginWithMiniAppCode(event) {
     showErr('Ошибка проверки кода: ' + (e.message || e));
   } finally {
     if (btn) btn.disabled = false;
+  }
+}
+
+/* ==========================================================================
+   TELEGRAM УВЕДОМЛЕНИЯ ПОДПИСЧИКАМ ЧЕРЕЗ VERCEL /api/notify
+   ========================================================================== */
+async function dispatchTelegramNotification(payload) {
+  try {
+    const body = {
+      ...payload,
+      botUsername: (tgBotUsername || 'yaits_team_bot').split('/')[0]
+    };
+    const resp = await fetch('/api/notify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    if (!resp.ok) return;
+    const data = await resp.json().catch(() => null);
+    if (data && data.ok && data.sent > 0) {
+      showShareToast(`Уведомлений в Telegram отправлено: ${data.sent}`);
+    }
+  } catch (e) {}
+}
+
+function triggerMatchTelegramNotification({ matchId, status, team1, team2, score, matchDate, bestPlayer, lineup1, lineup2 }) {
+  const playersMap = new Map();
+
+  if (status === 'upcoming_roster') {
+    const roster = (lineup1 && Array.isArray(lineup1.roster)) ? lineup1.roster : [];
+    roster.forEach(entry => {
+      const name = (entry && typeof entry === 'object') ? entry.name : String(entry || '');
+      const sp = findSquadPlayerByName(name);
+      if (sp && !playersMap.has(String(sp.id))) {
+        playersMap.set(String(sp.id), { id: sp.id, name: sp.name });
+      }
+    });
+    if (playersMap.size > 0) {
+      dispatchTelegramNotification({
+        type: 'match_roster',
+        matchId,
+        team1,
+        team2,
+        score,
+        matchDate,
+        players: Array.from(playersMap.values())
+      });
+    }
+    return;
+  }
+
+  [lineup1, lineup2].forEach(lObj => {
+    if (!lObj) return;
+    const phases = [lObj.startingXI || []];
+    if (Array.isArray(lObj.changes)) {
+      lObj.changes.forEach(ch => { if (ch && Array.isArray(ch.players)) phases.push(ch.players); });
+    }
+    phases.forEach(pList => {
+      pList.forEach(pl => {
+        const sp = findSquadPlayerByName(pl?.name);
+        if (!sp) return;
+        const r = (pl.rating !== undefined && pl.rating !== null) ? formatMatchRating(parseFloat(pl.rating)) : '';
+        const g = Number(pl.stats?.goals || 0);
+        const a = Number(pl.stats?.assists || 0);
+        const isMvp = Boolean(bestPlayer && isSamePlayerName(sp.name, bestPlayer));
+        const prev = playersMap.get(String(sp.id));
+        if (!prev) {
+          playersMap.set(String(sp.id), { id: sp.id, name: sp.name, rating: r, goals: g, assists: a, isMvp });
+        } else {
+          prev.goals = Math.max(prev.goals, g);
+          prev.assists = Math.max(prev.assists, a);
+          if (r) prev.rating = r;
+          if (isMvp) prev.isMvp = true;
+        }
+      });
+    });
+  });
+
+  if (playersMap.size > 0) {
+    dispatchTelegramNotification({
+      type: status === 'finished' ? 'match_finished' : 'match_roster',
+      matchId,
+      team1,
+      team2,
+      score,
+      matchDate,
+      players: Array.from(playersMap.values())
+    });
   }
 }
