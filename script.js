@@ -1146,6 +1146,7 @@ function toggleStar(element) {
     updateStarUI(false, true);
   }
   localStorage.setItem('starred_players', JSON.stringify(starredPlayers));
+  if (typeof syncStarredPlayersToSupabase === 'function') syncStarredPlayersToSupabase();
   renderSubscriptionsList();
   if (typeof renderSquadView === 'function') renderSquadView(false);
 }
@@ -1403,6 +1404,7 @@ function toggleSquadPlayerStar(playerId, btn, event) {
     if (tg?.HapticFeedback) try { tg.HapticFeedback.impactOccurred('light'); } catch (e) {}
   }
   localStorage.setItem('starred_players', JSON.stringify(starredPlayers));
+  if (typeof syncStarredPlayersToSupabase === 'function') syncStarredPlayersToSupabase();
   renderSubscriptionsList();
 
   if (btn) {
@@ -2595,6 +2597,7 @@ function toggleStarForBreakdownPlayer(playerId) {
   if (!isStarred) starredPlayers.push(playerId);
   else starredPlayers = starredPlayers.filter(id => String(id) !== String(playerId));
   localStorage.setItem('starred_players', JSON.stringify(starredPlayers));
+  if (typeof syncStarredPlayersToSupabase === 'function') syncStarredPlayersToSupabase();
   renderSubscriptionsList();
   if (typeof renderSquadView === 'function') renderSquadView(false);
 
@@ -7327,7 +7330,13 @@ async function renderUserProfileTab() {
           <div style="min-width:0; flex:1;">
             <div class="user-tg-name">${escapeAttr(fullName)}</div>
             <div class="user-tg-meta">${tgUser.username ? '@' + escapeAttr(tgUser.username) + ' • ' : ''}ID: ${tgUser.id}</div>
-            <span class="user-tg-role-pill ${rolePillClass}">${roleLabel}</span>
+            <div class="user-tg-pills-row">
+              <div class="user-tg-pills-row">
+              <span class="user-tg-role-pill ${rolePillClass}">${roleLabel}</span>
+              ${renderSubscribedPillsHtml(userStarredIds, true)}
+            </div>
+              ${renderSubscribedPillsHtml(starredPlayers, false)}
+            </div>
           </div>
         </div>
 
@@ -7696,7 +7705,7 @@ async function openTopBinUserProfileModal(tgUserId, userName, username, photoUrl
   const matchedSquad = findSquadPlayerByName(displayName);
   const safeMatchedName = matchedSquad ? matchedSquad.name.replace(/'/g, "\\'") : '';
 
-  const renderBody = (commentsArr, reactionsCount, loading = false) => {
+  const renderBody = (commentsArr, reactionsCount, loading = false, userStarredIds = []) => {
     const recentHtml = loading
       ? `<div style="font-size:12.5px; color:var(--hint); padding:6px 0;">Загрузка активности...</div>`
       : (commentsArr.length === 0
@@ -7759,15 +7768,26 @@ async function openTopBinUserProfileModal(tgUserId, userName, username, photoUrl
   }
 
   try {
-    const [cRes, rRes] = await Promise.all([
+    const [cRes, rRes, uRes] = await Promise.all([
       _supabase.from('post_comments').select('*').eq('tg_user_id', uid).order('created_at', { ascending: false }).limit(20),
-      _supabase.from('post_reactions').select('id').eq('tg_user_id', uid)
+      _supabase.from('post_reactions').select('id').eq('tg_user_id', uid),
+      _supabase.from('tg_users').select('starred_players').eq('tg_user_id', uid)
     ]);
     const cList = Array.isArray(cRes.data) ? cRes.data : [];
     const rCount = Array.isArray(rRes.data) ? rRes.data.length : 0;
-    renderBody(cList, rCount, false);
+    let uStarred = [];
+    const me = getCurrentTelegramUser();
+    if (me && Number(me.id) === uid) {
+      uStarred = starredPlayers || [];
+    } else if (Array.isArray(uRes.data) && uRes.data[0] && uRes.data[0].starred_players) {
+      try {
+        const parsed = JSON.parse(uRes.data[0].starred_players);
+        if (Array.isArray(parsed)) uStarred = parsed;
+      } catch (e) {}
+    }
+    renderBody(cList, rCount, false, uStarred);
   } catch (e) {
-    renderBody([], 0, false);
+    renderBody([], 0, false, []);
   }
 }
 
@@ -8271,6 +8291,7 @@ async function registerTelegramUserVisit(userObj) {
           photo_url: userObj.photo_url || '',
           source: userObj.source || 'miniapp',
           visits_count: (Number(existing[0].visits_count) || 1) + 1,
+          starred_players: JSON.stringify(starredPlayers || []),
           last_seen_at: nowIso
         })
         .eq('tg_user_id', uid);
@@ -8284,6 +8305,7 @@ async function registerTelegramUserVisit(userObj) {
         source: userObj.source || 'miniapp',
         visits_count: 1,
         first_seen_at: nowIso,
+        starred_players: JSON.stringify(starredPlayers || []),
         last_seen_at: nowIso
       }]);
     }
@@ -8392,6 +8414,35 @@ function renderAdminAllAccountsList() {
           ${Number(u.tg_user_id) !== ADMIN_TELEGRAM_ID ? `<button type="button" class="edit-btn" onclick="quickSelectAccountForRole('${u.tg_user_id}', '${safeNameAttr}')">Роль</button>` : ''}
         </div>
       </div>
+    `;
+  }).join('');
+}
+
+async function syncStarredPlayersToSupabase() {
+  const me = getCurrentTelegramUser();
+  if (!me || !me.id) return;
+  try {
+    await _supabase
+      .from('tg_users')
+      .update({ starred_players: JSON.stringify(starredPlayers || []) })
+      .eq('tg_user_id', Number(me.id));
+  } catch (e) {}
+}
+
+function renderSubscribedPillsHtml(starredIds, closeUserModalFirst = false) {
+  if (!Array.isArray(starredIds) || starredIds.length === 0) return '';
+  const matched = allSquad.filter(p => starredIds.some(id => String(id) === String(p.id)));
+  if (matched.length === 0) return '';
+  return matched.map(p => {
+    const safeName = p.name.replace(/'/g, "\\'");
+    const onClick = closeUserModalFirst
+      ? `closeTopBinUserProfileModal(); openPlayerProfileByName('${safeName}')`
+      : `openPlayerProfileByName('${safeName}')`;
+    return `
+      <button type="button" class="user-tg-sub-pill" onclick="${onClick}" title="Подписка на игрока">
+        <span class="user-tg-sub-avatar">${renderAvatarInner(p.photo_url, p.number || '★')}</span>
+        <span>${escapeAttr(p.name)}</span>
+      </button>
     `;
   }).join('');
 }
