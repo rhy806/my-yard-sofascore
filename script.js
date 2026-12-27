@@ -7403,7 +7403,7 @@ async function renderUserProfileTab() {
       <p class="user-tg-login-desc">Войдите через свой аккаунт Telegram, чтобы видеть профиль, статус и избранных игроков. В Telegram Mini App вход выполняется автоматически.</p>
       <div id="tg-login-widget-wrap" class="tg-login-widget-wrap"></div>
       ${tgBotUsername
-        ? `<a class="form-btn sofa-btn-secondary" style="display:inline-flex; width:auto; padding:9px 16px; text-decoration:none; margin-top:4px;" href="https://t.me/${encodeURIComponent(tgBotUsername.split('/')[0])}" target="_blank" rel="noopener">Открыть Mini App в Telegram</a>`
+        ? `<a class="form-btn sofa-btn-secondary" style="display:inline-flex; width:auto; padding:9px 16px; text-decoration:none; margin-top:4px;" href="https://t.me/${encodeURIComponent(tgBotUsername.split('/')[0])}?startapp=tab_profile" target="_blank" rel="noopener">Открыть Mini App в Telegram</a>`
         : `<div style="font-size:12.5px; color:var(--hint); font-weight:600;">Чтобы включить кнопку входа на сайте, укажите имя бота в админке (или откройте портал через Telegram Mini App).</div>`
       }
     </div>
@@ -7423,6 +7423,9 @@ async function renderUserProfileTab() {
       s.setAttribute('data-radius', '12');
       s.setAttribute('data-auth-url', authRedirectUrl);
       s.setAttribute('data-request-access', 'write');
+      s.onerror = () => {
+        widgetWrap.innerHTML = '<div style="font-size:12px; color:var(--hint); padding:6px 0;">Кнопка «Log in with Telegram» не загрузилась (возможно, блокировка провайдера или AdBlock). Попробуйте с VPN или откройте Mini App ниже.</div>';
+      };
       widgetWrap.appendChild(s);
     }
   }
