@@ -3001,7 +3001,7 @@ const AWARD_ICON_META = {
   '🌟': { label: 'Лучший средний рейтинг', autoTitle: true, raceKey: 'rating', raceTitle: 'Гонка за лучший средний рейтинг', defaultDesc: 'Вручается игроку с наивысшим средним рейтингом TopBin по итогам сезона.' },
   '⚽': { label: 'Золотая бутса', autoTitle: true, raceKey: 'goals', raceTitle: 'Бомбардирская гонка', defaultDesc: 'Вручается лучшему бомбардиру команды по количеству забитых мячей.' },
   '👟': { label: 'Лучший ассистент', autoTitle: true, raceKey: 'assists', raceTitle: 'Гонка ассистентов', defaultDesc: 'Вручается игроку, отдавшему наибольшее количество голевых передач.' },
-  '🧤': { label: 'Золотая перчатка', autoTitle: true, raceKey: 'saves', raceTitle: 'Гонка вратарей (сейвы)', defaultDesc: 'Вручается лучшему вратарю за надежную игру и наибольшее количество сейвов.' },
+  '🧤': { label: 'Трофей Яшина', autoTitle: true, raceKey: 'saves', raceTitle: 'Гонка вратарей (сейвы)', defaultDesc: 'Вручается лучшему вратарю за надежную игру и наибольшее количество сейвов.' },
   '🛡️': { label: 'Лучший защитник', autoTitle: true, raceKey: 'defense', raceTitle: 'Гонка за лучшего защитника', defaultDesc: 'Вручается игроку с наибольшим количеством оборонительных действий.' },
   '🏟️': { label: 'Наибольшее количество проведенных матчей', autoTitle: true, raceKey: 'matches', raceTitle: 'Гонка по количеству матчей', defaultDesc: 'Вручается за стабильность, преданность команде и наибольшее число сыгранных матчей.' },
   '⭐': { label: 'MVP / Лучший игрок', autoTitle: true, raceKey: 'mvp', defaultDesc: 'Вручается самому ценному игроку матча или сезона.' },
