@@ -2311,19 +2311,25 @@ function renderMatchLineupView(teamNum) {
       rosterContainer.innerHTML = '<div class="sofa-empty-inline">Заявка на матч пока не сформирована</div>';
     } else {
       let html = `<div class="sofa-card-title-row"><span class="sofa-card-label">📋 Заявка на матч (${rosterList.length})</span></div>`;
-      rosterList.forEach((pName, idx) => {
-        const foundInSquad = findSquadPlayerByName(pName);
-        const numStr = (foundInSquad && foundInSquad.number) ? `#${foundInSquad.number}` : `•`;
+      rosterList.forEach((entry, idx) => {
+        const isObj = entry && typeof entry === 'object';
+        const pName = isObj ? (entry.name || 'Игрок') : String(entry || '');
+        const isGuest = Boolean(isObj && entry.isGuest);
+        const foundInSquad = isGuest ? null : findSquadPlayerByName(pName);
+        const rawNum = isObj ? (entry.num || '') : (foundInSquad?.number || '');
+        const numStr = rawNum ? `#${rawNum}` : '•';
         const posStr = foundInSquad ? getPlayerPositionsString(foundInSquad) : '';
+        const avatarPhoto = foundInSquad?.photo_url || (isObj ? entry.photo_url : '');
         const safeName = pName.replace(/'/g, "\\'");
+        const canOpenProfile = Boolean(foundInSquad && !isGuest);
         html += `
-          <div class="player-row-card clickable-card" onclick="openPlayerProfileByName('${safeName}')">
+          <div class="player-row-card ${canOpenProfile ? 'clickable-card' : ''}" ${canOpenProfile ? `onclick="openPlayerProfileByName('${safeName}')"` : ''}>
             <div class="player-left">
               <div style="font-weight:800; color:var(--brand-text); font-size:13px; width:22px;">${idx + 1}</div>
-              <div class="player-avatar" style="width:36px; height:36px;">${renderAvatarInner(foundInSquad?.photo_url, foundInSquad?.number || '•')}</div>
+              <div class="player-avatar" style="width:36px; height:36px;">${renderAvatarInner(avatarPhoto, rawNum || '•')}</div>
               <div>
-                <div class="player-info-name">${pName}</div>
-                <div class="player-info-meta">${numStr} ${posStr ? '• ' + posStr : ''}</div>
+                <div class="player-info-name">${escapeAttr(pName)}</div>
+                <div class="player-info-meta">${numStr}${posStr ? ' • ' + posStr : ''}</div>
               </div>
             </div>
           </div>
@@ -3825,29 +3831,81 @@ function renderAdminRoster() {
 
   if (allSquad.length === 0) {
     container.innerHTML = '<div style="color:var(--hint); font-size:12px;">Состав пуст.</div>';
+  } else {
+    container.innerHTML = allSquad.map(p => {
+      const isSelected = adminLineup1.roster.some(item => typeof item === 'string' && item === p.name);
+      const safeName = p.name.replace(/'/g, "\\'");
+      return `
+        <label style="display:flex; align-items:center; gap:10px; background:var(--card-inner); padding:8px 12px; border-radius:8px; cursor:pointer;">
+          <input type="checkbox" style="width:auto; margin:0;" ${isSelected ? 'checked' : ''} onchange="toggleRosterPlayer('${safeName}', this.checked)">
+          <span style="font-weight:700; font-size:13.5px;">${p.name}</span>
+          <span style="font-size:12px; color:var(--hint);">(${p.position || 'Игрок'})</span>
+        </label>
+      `;
+    }).join('');
+  }
+
+  const customBox = document.getElementById('roster-custom-list');
+  if (!customBox) return;
+  const customEntries = adminLineup1.roster
+    .map((item, idx) => ({ item, idx }))
+    .filter(({ item }) => item && typeof item === 'object');
+
+  if (customEntries.length === 0) {
+    customBox.innerHTML = '';
     return;
   }
 
-  container.innerHTML = allSquad.map(p => {
-    const isSelected = adminLineup1.roster.includes(p.name);
-    const safeName = p.name.replace(/'/g, "\\'");
-    return `
-      <label style="display:flex; align-items:center; gap:10px; background:var(--card-inner); padding:8px 12px; border-radius:8px; cursor:pointer;">
-        <input type="checkbox" style="width:auto; margin:0;" ${isSelected ? 'checked' : ''} onchange="toggleRosterPlayer('${safeName}', this.checked)">
-        <span style="font-weight:700; font-size:13.5px;">${p.name}</span>
-        <span style="font-size:12px; color:var(--hint);">(${p.position || 'Игрок'})</span>
-      </label>
-    `;
-  }).join('');
+  customBox.innerHTML = customEntries.map(({ item, idx }) => `
+    <div class="absence-item" style="justify-content:space-between; align-items:center;">
+      <div style="display:flex; align-items:center; gap:9px; min-width:0;">
+        <div class="player-avatar" style="width:30px; height:30px; font-size:11px;">${renderAvatarInner(item.photo_url, item.num || '•')}</div>
+        <div style="font-size:13px; font-weight:700; color:var(--text);">${escapeAttr(item.name)}${item.num ? ` <span style="color:var(--hint);">#${escapeAttr(item.num)}</span>` : ''}</div>
+      </div>
+      <button type="button" class="delete-btn" onclick="removeCustomRosterPlayer(${idx})">✕</button>
+    </div>
+  `).join('');
 }
 
 function toggleRosterPlayer(playerName, isChecked) {
   if (!adminLineup1.roster) adminLineup1.roster = [];
   if (isChecked) {
-    if (!adminLineup1.roster.includes(playerName)) adminLineup1.roster.push(playerName);
+    if (!adminLineup1.roster.some(item => typeof item === 'string' && item === playerName)) {
+      adminLineup1.roster.push(playerName);
+    }
   } else {
-    adminLineup1.roster = adminLineup1.roster.filter(n => n !== playerName);
+    adminLineup1.roster = adminLineup1.roster.filter(item => !(typeof item === 'string' && item === playerName));
   }
+}
+
+function addCustomRosterPlayer() {
+  const nameIn = document.getElementById('roster-custom-name');
+  const numIn = document.getElementById('roster-custom-num');
+  const fileIn = document.getElementById('roster-custom-photo-file');
+  const nameVal = (nameIn?.value || '').trim();
+  const numVal = (numIn?.value || '').trim();
+  if (!nameVal) {
+    alert('Введите имя и фамилию игрока!');
+    return;
+  }
+
+  fileToDataUrl('roster-custom-photo-file', (photoData) => {
+    if (!adminLineup1.roster) adminLineup1.roster = [];
+    const entry = { name: nameVal, num: numVal, isGuest: true };
+    if (photoData) entry.photo_url = photoData;
+    adminLineup1.roster.push(entry);
+
+    if (nameIn) nameIn.value = '';
+    if (numIn) numIn.value = '';
+    if (fileIn) fileIn.value = '';
+    renderAdminRoster();
+  });
+}
+
+function removeCustomRosterPlayer(rosterIdx) {
+  if (!adminLineup1 || !Array.isArray(adminLineup1.roster)) return;
+  adminLineup1.roster.splice(rosterIdx, 1);
+  renderAdminRoster();
 }
 
 function populateAbsencePlayerSelect() {
