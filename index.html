@@ -1128,6 +1128,23 @@
     </div>
   </div>
 
+  <!-- ВНУТРЕННИЙ ПРОФИЛЬ ПОЛЬЗОВАТЕЛЯ TOPBIN (ИЗ КОММЕНТАРИЕВ) -->
+  <div id="tg-user-profile-modal" class="match-modal" onclick="if(event.target===this) closeTopBinUserProfileModal()">
+    <div class="sofa-modal-dialog admin-auth-dialog">
+      <div class="modal-top-bar">
+        <button class="back-btn" onclick="closeTopBinUserProfileModal()" aria-label="Назад">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
+        </button>
+        <div class="modal-bar-center">
+          <span class="modal-bar-league">Профиль TopBin</span>
+          <span class="modal-bar-sub">Участник сообщества</span>
+        </div>
+        <button class="modal-close-x" onclick="closeTopBinUserProfileModal()" aria-label="Закрыть">✕</button>
+      </div>
+      <div class="sofa-modal-body" id="tg-user-profile-body"></div>
+    </div>
+  </div>
+
   <!-- НИЖНЯЯ ПАНЕЛЬ НАВИГАЦИИ -->
   <nav class="bottom-nav" id="bottom-nav">
     <div class="bottom-nav-inner">

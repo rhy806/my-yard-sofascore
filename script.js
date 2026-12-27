@@ -7359,9 +7359,11 @@ function renderPostSocialSlot(targetType, targetId, popEmoji = null) {
         const initials = (c.tg_user_name ? c.tg_user_name[0] : 'T').toUpperCase();
         const canDel = isAdmin || (myId && Number(c.tg_user_id) === myId);
         const timeStr = c.created_at ? formatSupabaseDate(c.created_at) : '';
-        const safeUser = escapeAttr(c.tg_username || '');
         const safeUid = Number(c.tg_user_id) || 0;
-        const openAttr = `onclick="openCommenterProfile('${safeUser}', ${safeUid})" title="Открыть профиль в Telegram"`;
+        const safeNameAttr = escapeAttr(c.tg_user_name || 'Пользователь').replace(/'/g, "\'");
+        const safeUserAttr = escapeAttr(c.tg_username || '').replace(/'/g, "\'");
+        const safePhotoAttr = escapeAttr(c.tg_photo_url || '').replace(/'/g, "\'");
+        const openAttr = `onclick="openTopBinUserProfileModal(${safeUid}, '${safeNameAttr}', '${safeUserAttr}', '${safePhotoAttr}')" title="Открыть профиль TopBin"`;
         return `
           <div class="tg-comment-item">
             <div class="tg-comment-avatar clickable" ${openAttr}>
@@ -7543,25 +7545,95 @@ async function deletePostComment(targetType, targetId, commentId) {
   renderPostSocialSlot(targetType, targetId);
 }
 
-function openCommenterProfile(username, tgUserId) {
-  const cleanUser = String(username || '').trim().replace(/^@/, '');
-  const webApp = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
+function closeTopBinUserProfileModal() {
+  document.getElementById('tg-user-profile-modal')?.classList.remove('active');
+  syncBodyModalLock();
+}
 
-  if (cleanUser) {
-    const url = `https://t.me/${encodeURIComponent(cleanUser)}`;
-    if (webApp && typeof webApp.openTelegramLink === 'function' && detectClientPlatform() === 'miniapp') {
-      try {
-        webApp.openTelegramLink(url);
-        return;
-      } catch (e) {}
-    }
-    window.open(url, '_blank', 'noopener');
+async function openTopBinUserProfileModal(tgUserId, userName, username, photoUrl) {
+  const modal = document.getElementById('tg-user-profile-modal');
+  const body = document.getElementById('tg-user-profile-body');
+  if (!modal || !body) return;
+
+  const uid = Number(tgUserId) || 0;
+  const displayName = userName || 'Пользователь TopBin';
+  const initials = displayName[0] ? displayName[0].toUpperCase() : 'T';
+  const isOwner = uid === ADMIN_TELEGRAM_ID;
+  const roleLabel = isOwner ? 'Администратор TopBin' : 'Участник TopBin';
+  const matchedSquad = findSquadPlayerByName(displayName);
+  const safeMatchedName = matchedSquad ? matchedSquad.name.replace(/'/g, "\\'") : '';
+
+  const renderBody = (commentsArr, reactionsCount, loading = false) => {
+    const recentHtml = loading
+      ? `<div style="font-size:12.5px; color:var(--hint); padding:6px 0;">Загрузка активности...</div>`
+      : (commentsArr.length === 0
+          ? `<div style="font-size:12.5px; color:var(--hint); padding:6px 0;">Комментариев пока нет</div>`
+          : commentsArr.slice(0, 5).map(cm => `
+              <div class="tg-comment-item">
+                <div class="tg-comment-body">
+                  <div class="tg-comment-head">
+                    <span class="tg-comment-author">${cm.target_type === 'news' ? 'Новость' : 'Медиа-пост'}</span>
+                    <span class="tg-comment-time">${cm.created_at ? formatSupabaseDate(cm.created_at) : ''}</span>
+                  </div>
+                  <div class="tg-comment-text">${escapeAttr(cm.content)}</div>
+                </div>
+              </div>
+            `).join('')
+        );
+
+    body.innerHTML = `
+      <div class="user-profile-card" style="margin-bottom:12px;">
+        <div class="user-tg-header">
+          <div class="user-tg-avatar">
+            ${photoUrl ? `<img src="${escapeAttr(photoUrl)}" alt="">` : `<span>${initials}</span>`}
+          </div>
+          <div style="min-width:0; flex:1;">
+            <div class="user-tg-name">${escapeAttr(displayName)}</div>
+            <div class="user-tg-meta">${username ? '@' + escapeAttr(username) + ' • ' : ''}ID: ${uid || '—'}</div>
+            <span class="user-tg-role-pill">${roleLabel}</span>
+          </div>
+        </div>
+
+        <div class="user-profile-stats-row">
+          <div class="user-profile-stat-box">
+            <div class="user-profile-stat-val">${loading ? '…' : commentsArr.length}</div>
+            <div class="user-profile-stat-lbl">Комментариев</div>
+          </div>
+          <div class="user-profile-stat-box">
+            <div class="user-profile-stat-val">${loading ? '…' : reactionsCount}</div>
+            <div class="user-profile-stat-lbl">Реакций</div>
+          </div>
+        </div>
+
+        ${matchedSquad ? `<button type="button" class="form-btn" style="margin-top:12px;" onclick="closeTopBinUserProfileModal(); openPlayerProfileByName('${safeMatchedName}')">Открыть карточку игрока</button>` : ''}
+      </div>
+
+      <div class="user-profile-card" style="margin-bottom:0;">
+        <div class="sofa-field-label" style="margin-top:0; margin-bottom:8px;">Последние комментарии</div>
+        <div class="tg-comments-list" style="margin-bottom:0;">${recentHtml}</div>
+      </div>
+    `;
+  };
+
+  renderBody([], 0, true);
+  modal.style.zIndex = ++modalZCounter;
+  modal.classList.add('active');
+  syncBodyModalLock();
+
+  if (!uid) {
+    renderBody([], 0, false);
     return;
   }
 
-  if (tgUserId) {
-    window.location.href = `tg://user?id=${tgUserId}`;
-  } else {
-    showShareToast('У пользователя не указан @username в Telegram');
+  try {
+    const [cRes, rRes] = await Promise.all([
+      _supabase.from('post_comments').select('*').eq('tg_user_id', uid).order('created_at', { ascending: false }).limit(20),
+      _supabase.from('post_reactions').select('id').eq('tg_user_id', uid)
+    ]);
+    const cList = Array.isArray(cRes.data) ? cRes.data : [];
+    const rCount = Array.isArray(rRes.data) ? rRes.data.length : 0;
+    renderBody(cList, rCount, false);
+  } catch (e) {
+    renderBody([], 0, false);
   }
 }
