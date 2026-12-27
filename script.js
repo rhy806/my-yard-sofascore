@@ -7331,10 +7331,7 @@ async function renderUserProfileTab() {
             <div class="user-tg-name">${escapeAttr(fullName)}</div>
             <div class="user-tg-meta">${tgUser.username ? '@' + escapeAttr(tgUser.username) + ' • ' : ''}ID: ${tgUser.id}</div>
             <div class="user-tg-pills-row">
-              <div class="user-tg-pills-row">
               <span class="user-tg-role-pill ${rolePillClass}">${roleLabel}</span>
-              ${renderSubscribedPillsHtml(userStarredIds, true)}
-            </div>
               ${renderSubscribedPillsHtml(starredPlayers, false)}
             </div>
           </div>
@@ -7732,7 +7729,10 @@ async function openTopBinUserProfileModal(tgUserId, userName, username, photoUrl
           <div style="min-width:0; flex:1;">
             <div class="user-tg-name">${escapeAttr(displayName)}</div>
             <div class="user-tg-meta">${username ? '@' + escapeAttr(username) + ' • ' : ''}ID: ${uid || '—'}</div>
-            <span class="user-tg-role-pill ${rolePillClass}">${roleLabel}</span>
+            <div class="user-tg-pills-row">
+              <span class="user-tg-role-pill ${rolePillClass}">${roleLabel}</span>
+              ${renderSubscribedPillsHtml(userStarredIds, true)}
+            </div>
           </div>
         </div>
 
