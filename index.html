@@ -154,6 +154,10 @@
 
         <textarea id="news-caption-input" rows="4" placeholder="Введите текст обзора или новости..."></textarea>
 
+        <label class="admin-remember-row" style="margin:6px 0 8px;">
+          <input type="checkbox" id="notify-tg-news" checked>
+          <span>Отправить уведомление в Telegram</span>
+        </label>
         <button type="button" class="publish-btn" onclick="saveNewsPost()">Опубликовать</button>
       </div>
 
@@ -360,7 +364,11 @@
             <div id="admin-absences-list" style="margin-top:10px;"></div>
           </div>
 
-          <button class="form-btn" id="save-btn" onclick="saveMatch()" style="margin-top:16px;">Сохранить матч</button>
+          <label class="admin-remember-row" style="margin:12px 0 0;">
+            <input type="checkbox" id="notify-tg-match" checked>
+            <span>Уведомить подписчиков игроков в Telegram</span>
+          </label>
+          <button class="form-btn" id="save-btn" onclick="saveMatch()" style="margin-top:10px;">Сохранить матч</button>
           <button class="cancel-btn" id="cancel-btn" style="display:none;" onclick="cancelEdit()">Отмена редактирования</button>
         </div>
       </div>
@@ -486,6 +494,10 @@
           <label class="sofa-field-label">Картинка награды (необязательно)</label>
           <input type="file" id="admin-trophy-image-file" accept="image/*" style="padding: 8px;">
 
+          <label class="admin-remember-row" style="margin:8px 0 8px;">
+            <input type="checkbox" id="notify-tg-trophy" checked>
+            <span>Уведомить подписчиков игрока в Telegram</span>
+          </label>
           <button type="button" class="form-btn" id="admin-trophy-save-btn" onclick="addTrophyFromAdmin()">Добавить награду игроку</button>
           <button type="button" class="cancel-btn" id="admin-trophy-cancel-btn" style="display:none;" onclick="cancelAdminTrophyEdit()">Отмена редактирования</button>
 
@@ -925,6 +937,10 @@
 
             <textarea id="media-caption-input" rows="3" placeholder="Введите подпись..."></textarea>
 
+            <label class="admin-remember-row" style="margin:6px 0 6px;">
+              <input type="checkbox" id="notify-tg-media" checked>
+              <span>Уведомить подписчиков игрока в Telegram</span>
+            </label>
             <button id="media-save-btn" onclick="saveMediaPost()" class="form-btn" style="margin-top: 4px;">Опубликовать</button>
           </div>
 
