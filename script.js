@@ -18,9 +18,52 @@ const tg = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp 
   expand: () => {},
   initDataUnsafe: {}
 };
+function syncTelegramSafeAreas() {
+  const webApp = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
+  if (!webApp) return;
+  const root = document.documentElement;
+  const sa = webApp.safeAreaInset || {};
+  const csa = webApp.contentSafeAreaInset || {};
+  if (typeof sa.top === 'number') root.style.setProperty('--tg-safe-area-inset-top', sa.top + 'px');
+  if (typeof sa.bottom === 'number') root.style.setProperty('--tg-safe-area-inset-bottom', sa.bottom + 'px');
+  if (typeof csa.top === 'number') root.style.setProperty('--tg-content-safe-area-inset-top', csa.top + 'px');
+  if (typeof csa.bottom === 'number') root.style.setProperty('--tg-content-safe-area-inset-bottom', csa.bottom + 'px');
+  root.classList.toggle('tg-fullscreen', Boolean(webApp.isFullscreen));
+}
+
+function syncTelegramChromeColors(themeName) {
+  const webApp = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
+  if (!webApp) return;
+  const bgMap = {
+    purple:   { bg: '#08070c', header: '#0e0c14' },
+    mint:     { bg: '#070c0b', header: '#0c1312' },
+    burgundy: { bg: '#0d0709', header: '#150b0e' },
+    gray:     { bg: '#0a0a0b', header: '#111113' },
+    light:    { bg: '#dfe3ea', header: '#eef0f4' }
+  };
+  const colors = bgMap[themeName] || bgMap.purple;
+  try { if (typeof webApp.setHeaderColor === 'function') webApp.setHeaderColor(colors.header); } catch (e) {}
+  try { if (typeof webApp.setBackgroundColor === 'function') webApp.setBackgroundColor(colors.bg); } catch (e) {}
+  try { if (typeof webApp.setBottomBarColor === 'function') webApp.setBottomBarColor(colors.bg); } catch (e) {}
+}
+
 try {
   tg.ready();
   tg.expand();
+  const plat = String(tg.platform || '').toLowerCase();
+  const isMobileTg = ['android', 'ios', 'android_x'].includes(plat);
+  if (isMobileTg && typeof tg.requestFullscreen === 'function') {
+    tg.requestFullscreen();
+  }
+  if (typeof tg.disableVerticalSwipes === 'function') {
+    tg.disableVerticalSwipes();
+  }
+  syncTelegramSafeAreas();
+  if (typeof tg.onEvent === 'function') {
+    tg.onEvent('fullscreenChanged', syncTelegramSafeAreas);
+    tg.onEvent('safeAreaChanged', syncTelegramSafeAreas);
+    tg.onEvent('contentSafeAreaChanged', syncTelegramSafeAreas);
+  }
 } catch (e) {}
 
 const POSITIONS_CONFIG = {
@@ -513,6 +556,7 @@ function setAppTheme(themeName) {
   document.querySelectorAll('.sofa-portal-logo, .news-author-badge img').forEach(img => {
     img.src = logoSrc;
   });
+  syncTelegramChromeColors(chosen);
 }
 
 function getCurrentLogoAsset() {

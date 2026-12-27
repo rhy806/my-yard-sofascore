@@ -5948,3 +5948,19 @@ html.has-liquid-nav .bottom-nav .nav-item.scrub-hover svg {
   margin-top: 7px;
   font-weight: 600;
 }
+
+
+/* TELEGRAM MINI APP FULLSCREEN MODE (BOT API 8.0+) */
+html.tg-fullscreen .sofa-topbar {
+  padding-top: calc(var(--tg-safe-area-inset-top, env(safe-area-inset-top, 0px)) + var(--tg-content-safe-area-inset-top, 0px));
+}
+
+html.tg-fullscreen .modal-top-bar,
+html.tg-fullscreen .pp-top-nav,
+html.tg-fullscreen .mp-topbar {
+  padding-top: calc(10px + var(--tg-safe-area-inset-top, env(safe-area-inset-top, 0px)) + var(--tg-content-safe-area-inset-top, 0px));
+}
+
+html.tg-fullscreen .bottom-nav {
+  bottom: calc(12px + var(--tg-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+}
