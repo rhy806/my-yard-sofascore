@@ -237,6 +237,18 @@
           <div id="group-roster" style="display:none;">
             <label class="sofa-section-accent">📋 Список заявленных игроков</label>
             <div id="roster-list" class="roster-checklist"></div>
+
+            <div class="card" style="margin-top:12px; padding:12px 14px; background:var(--card-inner);">
+              <div class="sofa-field-label" style="margin-top:0; margin-bottom:8px; color:var(--brand-text);">Добавить игрока в заявку вручную (без профиля)</div>
+              <div class="sofa-two-inputs">
+                <input type="text" id="roster-custom-name" placeholder="Имя и фамилия">
+                <input type="text" id="roster-custom-num" placeholder="Номер (напр. 10)">
+              </div>
+              <label class="sofa-field-label" style="margin-top:8px;">Фото игрока (необязательно)</label>
+              <input type="file" id="roster-custom-photo-file" accept="image/*" style="padding:8px;">
+              <button type="button" class="form-btn sofa-btn-secondary" style="margin-top:8px;" onclick="addCustomRosterPlayer()">+ Добавить в заявку</button>
+              <div id="roster-custom-list" style="margin-top:10px;"></div>
+            </div>
           </div>
 
           <!-- РАССТАНОВКА И ПОЛЕ -->
