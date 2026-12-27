@@ -746,6 +746,7 @@ async function createAndOpenNewSeason() {
   selectedTopSeason = seasonsConfig.activeSeason;
   if (inp) inp.value = '';
   await persistSeasonsConfig();
+  recordStaffAction('seasons');
   syncSeasonUIEverywhere();
 }
 
@@ -755,6 +756,7 @@ async function closeSeasonByName(name) {
   if (!s) return;
   s.status = 'closed';
   await persistSeasonsConfig();
+  recordStaffAction('seasons');
   syncSeasonUIEverywhere();
 }
 
@@ -766,6 +768,7 @@ async function reopenSeasonByName(name) {
   seasonsConfig.activeSeason = s.name;
   selectedTopSeason = s.name;
   await persistSeasonsConfig();
+  recordStaffAction('seasons');
   syncSeasonUIEverywhere();
 }
 
@@ -774,6 +777,7 @@ async function setActiveSeason(name) {
   seasonsConfig.activeSeason = name;
   selectedTopSeason = name;
   await persistSeasonsConfig();
+  recordStaffAction('seasons');
   syncSeasonUIEverywhere();
 }
 
@@ -797,6 +801,7 @@ async function deleteSeasonByName(name) {
   }
 
   await persistSeasonsConfig();
+  recordStaffAction('seasons');
   syncSeasonUIEverywhere();
 }
 
@@ -3730,6 +3735,7 @@ async function deleteSquadPlayer(id) {
   if (!isAdmin) return alert('Только админ может удалять игроков.');
   if (!confirm('Удалить игрока из общего состава?')) return;
   const { error } = await _supabase.from('squad').delete().eq('id', id);
+  if (!error) recordStaffAction('squad');
   if (error) alert('Ошибка удаления: ' + error.message);
   else loadSquad();
 }
@@ -5061,6 +5067,7 @@ async function deleteMatch(id) {
 
   const prevMatch = allMatches.find(m => String(m.id) === String(id));
   const { error } = await _supabase.from('matches').delete().eq('id', id);
+  if (!error) recordStaffAction('matches');
   if (error) alert('Ошибка удаления: ' + error.message);
   else {
     if (prevMatch) {
@@ -5363,6 +5370,7 @@ function editMediaPost(id) {
 async function deleteMediaPost(id) {
   if (!confirm('Удалить эту публикацию?')) return;
   const { error } = await supabaseClient.from(MEDIA_TABLE).delete().eq('id', id);
+  recordStaffAction('news');
   if (error) alert('Ошибка при удалении: ' + error.message);
   else await loadMediaPosts(currentPlayerId);
 }
@@ -5526,6 +5534,7 @@ window.saveNewsPost = async function() {
   };
 
   await supabaseClient.from('news').insert([newPost]);
+  recordStaffAction('news');
   await window.fetchNewsPosts();
 
   if (captionInput) captionInput.value = '';
@@ -5537,6 +5546,7 @@ window.saveNewsPost = async function() {
 window.deleteNewsPost = async function(id) {
   if (!confirm('Удалить эту новость?')) return;
   await supabaseClient.from('news').delete().eq('id', id);
+  recordStaffAction('news');
   await window.fetchNewsPosts();
 };
 
@@ -5546,6 +5556,7 @@ window.editNewsPost = async function(id) {
   const newCaption = prompt('Измените текст новости:', post.caption || '');
   if (newCaption !== null) {
     await supabaseClient.from('news').update({ caption: newCaption.trim() }).eq('id', id);
+    recordStaffAction('news');
     await window.fetchNewsPosts();
   }
 };
@@ -6825,6 +6836,7 @@ function savePopupNewsSettings() {
 
     try {
       await persistPopupNewsConfig();
+      recordStaffAction('popup');
       syncPopupNewsAdminForm();
       alert(enabled ? 'Всплывающая новость опубликована!' : 'Настройки сохранены (новость выключена).');
     } catch (e) {
@@ -6838,6 +6850,7 @@ async function disablePopupNewsSettings() {
   popupNewsConfig = { id: '', enabled: false, title: '', text: '', image: '', buttonText: 'Понятно', showOnce: true };
   try {
     await persistPopupNewsConfig();
+    recordStaffAction('popup');
     syncPopupNewsAdminForm();
     alert('Всплывающая новость отключена.');
   } catch (e) {
@@ -7555,6 +7568,7 @@ async function deletePostComment(targetType, targetId, commentId) {
   if (postCommentsCache[key]) {
     postCommentsCache[key] = postCommentsCache[key].filter(c => String(c.id) !== String(commentId));
   }
+  recordStaffAction('comments');
   renderPostSocialSlot(targetType, targetId);
 }
 
@@ -7791,6 +7805,88 @@ function editUserRoleInAdmin(uid) {
   document.getElementById('card-roles-admin')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
+let staffStatsMap = {}; // { "<tgId>": { actions, newsPosted, deletedComments, matchesEdited, lastActive } }
+let staffLiveSocialStats = {}; // { "<tgId>": { comments, reactions, lastCommentAt, name, username, photo } }
+
+async function loadStaffStats() {
+  try {
+    const { data } = await _supabase.from('app_settings').select('value').eq('key', 'staff_stats');
+    if (Array.isArray(data) && data.length > 0 && data[0].value) {
+      const parsed = JSON.parse(data[0].value);
+      if (parsed && typeof parsed === 'object') staffStatsMap = parsed;
+    }
+  } catch (e) {}
+}
+
+async function persistStaffStats() {
+  try {
+    const valStr = JSON.stringify(staffStatsMap);
+    const { data } = await _supabase.from('app_settings').select('id').eq('key', 'staff_stats');
+    if (Array.isArray(data) && data.length > 0) {
+      await _supabase.from('app_settings').update({ value: valStr }).eq('id', data[0].id);
+    } else {
+      await _supabase.from('app_settings').insert([{ key: 'staff_stats', value: valStr }]);
+    }
+  } catch (e) {}
+}
+
+function recordStaffAction(metricKey) {
+  const me = getCurrentTelegramUser();
+  const uid = me && me.id ? String(me.id) : (isFullSuperAdmin() ? String(ADMIN_TELEGRAM_ID) : null);
+  if (!uid) return;
+  if (!staffStatsMap[uid]) {
+    staffStatsMap[uid] = {
+      actions: 0, comments: 0, news: 0, matches: 0, squad: 0,
+      trophies: 0, seasons: 0, popup: 0, roles: 0, lastActive: null
+    };
+  }
+  staffStatsMap[uid].actions = (staffStatsMap[uid].actions || 0) + 1;
+  if (metricKey && metricKey !== 'actions') {
+    staffStatsMap[uid][metricKey] = (staffStatsMap[uid][metricKey] || 0) + 1;
+  }
+  staffStatsMap[uid].lastActive = new Date().toISOString();
+  persistStaffStats();
+  if (typeof renderAdminRolesList === 'function') renderAdminRolesList();
+}
+
+async function fetchStaffLiveSocialStats() {
+  const staffIds = [String(ADMIN_TELEGRAM_ID), ...Object.keys(userRolesMap)];
+  const uniqueNumIds = Array.from(new Set(staffIds.map(Number).filter(Boolean)));
+  if (uniqueNumIds.length === 0) return;
+
+  try {
+    const [cRes, rRes] = await Promise.all([
+      _supabase.from('post_comments').select('tg_user_id, tg_user_name, tg_username, tg_photo_url, created_at').in('tg_user_id', uniqueNumIds),
+      _supabase.from('post_reactions').select('tg_user_id, tg_user_name, created_at').in('tg_user_id', uniqueNumIds)
+    ]);
+
+    const next = {};
+    uniqueNumIds.forEach(id => {
+      next[String(id)] = { comments: 0, reactions: 0, lastAt: null, name: '', username: '', photo: '' };
+    });
+
+    (cRes.data || []).forEach(c => {
+      const k = String(c.tg_user_id);
+      if (!next[k]) return;
+      next[k].comments += 1;
+      if (!next[k].name && c.tg_user_name) next[k].name = c.tg_user_name;
+      if (!next[k].username && c.tg_username) next[k].username = c.tg_username;
+      if (!next[k].photo && c.tg_photo_url) next[k].photo = c.tg_photo_url;
+      if (c.created_at && (!next[k].lastAt || c.created_at > next[k].lastAt)) next[k].lastAt = c.created_at;
+    });
+
+    (rRes.data || []).forEach(r => {
+      const k = String(r.tg_user_id);
+      if (!next[k]) return;
+      next[k].reactions += 1;
+      if (!next[k].name && r.tg_user_name) next[k].name = r.tg_user_name;
+      if (r.created_at && (!next[k].lastAt || r.created_at > next[k].lastAt)) next[k].lastAt = r.created_at;
+    });
+
+    staffLiveSocialStats = next;
+  } catch (e) {}
+}
+
 async function loadUserRoles() {
   try {
     const { data } = await _supabase.from('app_settings').select('value').eq('key', 'user_roles');
@@ -7800,6 +7896,7 @@ async function loadUserRoles() {
     }
   } catch (e) {}
 
+  await Promise.all([loadStaffStats(), fetchStaffLiveSocialStats()]);
   syncAdminCardsByPermissions();
   renderAdminRolesList();
   loadKnownActiveUsersForRoles();
@@ -7861,34 +7958,132 @@ function renderAdminRolesList() {
   const box = document.getElementById('admin-roles-list');
   if (!box) return;
 
-  const entries = Object.entries(userRolesMap);
-  if (entries.length === 0) {
-    box.innerHTML = '<div style="font-size:12px; color:var(--hint);">Выданных ролей пока нет</div>';
-    return;
-  }
+  const roleOrder = { owner: 0, junior_admin: 1, mod: 2, junior_mod: 3 };
+  const ownerSocial = staffLiveSocialStats[String(ADMIN_TELEGRAM_ID)] || {};
+  const staffList = [
+    {
+      uid: String(ADMIN_TELEGRAM_ID),
+      role: 'owner',
+      name: ownerSocial.name || 'Главный администратор',
+      username: ownerSocial.username || '',
+      photo: ownerSocial.photo || '',
+      permissions: Object.keys(ROLE_PERM_LABELS),
+      isOwner: true
+    }
+  ];
 
-  box.innerHTML = entries.map(([uid, info]) => {
-    const def = ROLE_DEFINITIONS[info.role] || ROLE_DEFINITIONS.member;
-    const displayName = info.name || `ID: ${uid}`;
-    const perms = Array.isArray(info.permissions) ? info.permissions : (ROLE_DEFAULT_PERMS[info.role] || []);
-    const permsHtml = perms.length > 0
-      ? `<div class="admin-role-perms-tags">${perms.map(p => `<span class="admin-role-perm-chip">${ROLE_PERM_LABELS[p] || p}</span>`).join('')}</div>`
-      : `<div style="font-size:11px; color:var(--hint); margin-top:4px;">Нет выбранных прав</div>`;
+  Object.entries(userRolesMap).forEach(([uid, info]) => {
+    if (String(uid) === String(ADMIN_TELEGRAM_ID)) return;
+    const soc = staffLiveSocialStats[String(uid)] || {};
+    staffList.push({
+      uid: String(uid),
+      role: info.role || 'junior_mod',
+      name: info.name || soc.name || `Пользователь ${uid}`,
+      username: soc.username || '',
+      photo: soc.photo || '',
+      permissions: Array.isArray(info.permissions) ? info.permissions : (ROLE_DEFAULT_PERMS[info.role] || []),
+      isOwner: false
+    });
+  });
+
+  staffList.sort((a, b) => (roleOrder[a.role] ?? 9) - (roleOrder[b.role] ?? 9));
+
+  const adminsCount = staffList.filter(s => s.role === 'owner' || s.role === 'junior_admin').length;
+  const modsCount = staffList.filter(s => s.role === 'mod' || s.role === 'junior_mod').length;
+
+  const summaryHtml = `
+    <div class="staff-summary-strip">
+      <div class="staff-summary-box">
+        <div class="staff-summary-val">${staffList.length}</div>
+        <div class="staff-summary-lbl">Всего в штабе</div>
+      </div>
+      <div class="staff-summary-box">
+        <div class="staff-summary-val">${adminsCount}</div>
+        <div class="staff-summary-lbl">Админов</div>
+      </div>
+      <div class="staff-summary-box">
+        <div class="staff-summary-val">${modsCount}</div>
+        <div class="staff-summary-lbl">Модераторов</div>
+      </div>
+    </div>
+  `;
+
+  const cardsHtml = staffList.map(member => {
+    const def = ROLE_DEFINITIONS[member.role] || ROLE_DEFINITIONS.member;
+    const soc = staffLiveSocialStats[member.uid] || { comments: 0, reactions: 0, lastAt: null };
+    const st = staffStatsMap[member.uid] || { actions: 0, newsPosted: 0, deletedComments: 0, lastActive: null };
+    const lastTs = (st.lastActive && (!soc.lastAt || st.lastActive > soc.lastAt)) ? st.lastActive : soc.lastAt;
+    const lastStr = lastTs ? `Последняя активность: ${formatSupabaseDate(lastTs)}` : 'Активность ещё не зафиксирована';
+
+    const permsHtml = member.isOwner
+      ? `<div class="admin-role-perms-tags"><span class="admin-role-perm-chip">Полный доступ (владелец)</span></div>`
+      : (member.permissions.length > 0
+          ? `<div class="admin-role-perms-tags">${member.permissions.map(p => `<span class="admin-role-perm-chip">${ROLE_PERM_LABELS[p] || p}</span>`).join('')}</div>`
+          : `<div style="font-size:11px; color:var(--hint); margin-top:4px;">Нет выбранных прав</div>`);
+
+    const safeNameAttr = escapeAttr(member.name).replace(/'/g, "\\'");
+    const safeUserAttr = escapeAttr(member.username || '').replace(/'/g, "\\'");
+    const safePhotoAttr = escapeAttr(member.photo || '').replace(/'/g, "\\'");
+
+    const actionsBtns = member.isOwner ? '' : `
+      <div style="display:flex; flex-direction:column; gap:5px; flex-shrink:0;">
+        <button type="button" class="edit-btn" title="Изменить права" onclick="editUserRoleInAdmin('${escapeAttr(member.uid)}')">Изм.</button>
+        <button type="button" class="delete-btn" title="Снять роль" onclick="removeUserRoleFromAdmin('${escapeAttr(member.uid)}')">Убрать</button>
+      </div>
+    `;
 
     return `
-      <div class="admin-role-row">
-        <div style="min-width:0; flex:1;">
-          <div style="font-size:13.5px; font-weight:700; color:var(--text);">${escapeAttr(displayName)}</div>
-          <div style="font-size:11.5px; color:var(--hint); margin-top:2px;">ID: ${escapeAttr(uid)} • <span class="tg-comment-role-tag ${def.pillClass}" style="margin-left:2px;">${def.label}</span></div>
-          ${permsHtml}
+      <div class="staff-member-card">
+        <div class="staff-member-top">
+          <div style="min-width:0; flex:1;">
+            <div style="font-size:14px; font-weight:800; color:var(--text); cursor:pointer;" onclick="openTopBinUserProfileModal(${Number(member.uid) || 0}, '${safeNameAttr}', '${safeUserAttr}', '${safePhotoAttr}')">${escapeAttr(member.name)}</div>
+            <div style="font-size:11.5px; color:var(--hint); margin-top:2px;">ID: ${escapeAttr(member.uid)} • <span class="tg-comment-role-tag ${def.pillClass}" style="margin-left:2px;">${def.label}</span></div>
+            ${permsHtml}
+          </div>
+          ${actionsBtns}
         </div>
-        <div style="display:flex; flex-direction:column; gap:5px; flex-shrink:0;">
-          <button type="button" class="edit-btn" title="Изменить права" onclick="editUserRoleInAdmin('${escapeAttr(uid)}')">Изм.</button>
-          <button type="button" class="delete-btn" title="Снять роль" onclick="removeUserRoleFromAdmin('${escapeAttr(uid)}')">Убрать</button>
+
+        <div class="staff-member-stats">
+          <div class="staff-stat-cell">
+            <div class="staff-stat-num">${st.comments || st.deletedComments || 0}</div>
+            <div class="staff-stat-lbl">Уд. комм.</div>
+          </div>
+          <div class="staff-stat-cell">
+            <div class="staff-stat-num">${st.news || st.newsPosted || 0}</div>
+            <div class="staff-stat-lbl">Новости</div>
+          </div>
+          <div class="staff-stat-cell">
+            <div class="staff-stat-num">${st.matches || 0}</div>
+            <div class="staff-stat-lbl">Матчи</div>
+          </div>
+          <div class="staff-stat-cell">
+            <div class="staff-stat-num">${st.squad || 0}</div>
+            <div class="staff-stat-lbl">Состав</div>
+          </div>
+          <div class="staff-stat-cell">
+            <div class="staff-stat-num">${st.trophies || 0}</div>
+            <div class="staff-stat-lbl">Награды</div>
+          </div>
+          <div class="staff-stat-cell">
+            <div class="staff-stat-num">${st.seasons || 0}</div>
+            <div class="staff-stat-lbl">Сезоны</div>
+          </div>
+          <div class="staff-stat-cell">
+            <div class="staff-stat-num">${st.popup || 0}</div>
+            <div class="staff-stat-lbl">Всплыв.</div>
+          </div>
+          <div class="staff-stat-cell">
+            <div class="staff-stat-num">${st.roles || 0}</div>
+            <div class="staff-stat-lbl">Роли</div>
+          </div>
         </div>
+
+        <div class="staff-last-active">Всего действий: ${st.actions || 0} • Комм: ${soc.comments || 0} • Реакций: ${soc.reactions || 0} • ${lastStr}</div>
       </div>
     `;
   }).join('');
+
+  box.innerHTML = summaryHtml + cardsHtml;
 }
 
 async function assignUserRoleFromAdmin() {
@@ -7922,6 +8117,7 @@ async function assignUserRoleFromAdmin() {
     renderAdminRolesList();
     if (document.getElementById('role-tg-id-input')) document.getElementById('role-tg-id-input').value = '';
     if (document.getElementById('role-name-input')) document.getElementById('role-name-input').value = '';
+    recordStaffAction('roles');
     showShareToast(`Роль «${ROLE_DEFINITIONS[roleKey].label}» сохранена!`);
   } catch (e) {
     alert('Ошибка сохранения роли: ' + (e.message || e));
@@ -7934,6 +8130,7 @@ async function removeUserRoleFromAdmin(uid) {
   delete userRolesMap[String(uid)];
   try {
     await persistUserRoles();
+    recordStaffAction('roles');
     renderAdminRolesList();
     showShareToast('Роль снята');
   } catch (e) {

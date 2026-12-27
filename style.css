@@ -5864,3 +5864,87 @@ html.has-liquid-nav .bottom-nav .nav-item.scrub-hover svg {
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
 }
+
+
+/* ADMIN STAFF ROSTER & STATS */
+.staff-summary-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 14px 0 12px;
+}
+
+.staff-summary-box {
+  background: var(--card-inner);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 10px 8px;
+  text-align: center;
+}
+
+.staff-summary-val {
+  font-size: 18px;
+  font-weight: 900;
+  color: var(--text);
+  line-height: 1.1;
+}
+
+.staff-summary-lbl {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--hint);
+  margin-top: 3px;
+}
+
+.staff-member-card {
+  background: var(--card-inner);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+}
+
+.staff-member-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.staff-member-stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.staff-stat-cell {
+  background: var(--card-bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 6px 4px;
+  text-align: center;
+}
+
+.staff-stat-num {
+  font-size: 14px;
+  font-weight: 900;
+  color: var(--text);
+  line-height: 1.1;
+}
+
+.staff-stat-lbl {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--hint);
+  margin-top: 2px;
+}
+
+.staff-last-active {
+  font-size: 11px;
+  color: var(--hint);
+  margin-top: 7px;
+  font-weight: 600;
+}
