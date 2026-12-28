@@ -6884,22 +6884,21 @@ function renderPlayerLast12Months(player) {
 
     const tilesHtml = collapsed.map(tile => {
       const friendlyCls = tile.isFriendly ? ' is-friendly' : '';
-      const friendlyTag = tile.isFriendly ? '<span class="pp-l12-friendly-tag">ТМ</span>' : '';
       if (tile.type === 'played') {
         if (currentLast12Metric === 'goals') {
           const hasG = tile.goals > 0;
           const bg = hasG ? (tile.goals >= 3 ? '#374DF5' : '#00ADC4') : '';
-          return `<button type="button" class="pp-l12-tile ${hasG ? '' : 'muted'}${friendlyCls}" ${bg ? `style="background:${bg};"` : ''} title="${escapeAttr(tile.title)} • Голы: ${tile.goals}" onclick="openMatchBreakdownFromProfileTile(${tile.matchId}, ${tile.teamNum}, ${tile.playerIdx}, ${tile.phaseIdx || 0})">${tile.goals}${friendlyTag}</button>`;
+          return `<button type="button" class="pp-l12-tile ${hasG ? '' : 'muted'}${friendlyCls}" ${bg ? `style="background:${bg};"` : ''} title="${escapeAttr(tile.title)} • Голы: ${tile.goals}" onclick="openMatchBreakdownFromProfileTile(${tile.matchId}, ${tile.teamNum}, ${tile.playerIdx}, ${tile.phaseIdx || 0})">${tile.goals}</button>`;
         }
         if (currentLast12Metric === 'assists') {
           const hasA = tile.assists > 0;
           const bg = hasA ? (tile.assists >= 3 ? '#374DF5' : '#00C424') : '';
-          return `<button type="button" class="pp-l12-tile ${hasA ? '' : 'muted'}${friendlyCls}" ${bg ? `style="background:${bg};"` : ''} title="${escapeAttr(tile.title)} • Ассисты: ${tile.assists}" onclick="openMatchBreakdownFromProfileTile(${tile.matchId}, ${tile.teamNum}, ${tile.playerIdx}, ${tile.phaseIdx || 0})">${tile.assists}${friendlyTag}</button>`;
+          return `<button type="button" class="pp-l12-tile ${hasA ? '' : 'muted'}${friendlyCls}" ${bg ? `style="background:${bg};"` : ''} title="${escapeAttr(tile.title)} • Ассисты: ${tile.assists}" onclick="openMatchBreakdownFromProfileTile(${tile.matchId}, ${tile.teamNum}, ${tile.playerIdx}, ${tile.phaseIdx || 0})">${tile.assists}</button>`;
         }
-        return `<button type="button" class="pp-l12-tile${friendlyCls}" style="background:${getRatingColor(tile.rating)};" title="${escapeAttr(tile.title)} • Рейтинг: ${formatMatchRating(tile.rating)}" onclick="openMatchBreakdownFromProfileTile(${tile.matchId}, ${tile.teamNum}, ${tile.playerIdx}, ${tile.phaseIdx || 0})">${formatMatchRating(tile.rating)}${friendlyTag}</button>`;
+        return `<button type="button" class="pp-l12-tile${friendlyCls}" style="background:${getRatingColor(tile.rating)};" title="${escapeAttr(tile.title)} • Рейтинг: ${formatMatchRating(tile.rating)}" onclick="openMatchBreakdownFromProfileTile(${tile.matchId}, ${tile.teamNum}, ${tile.playerIdx}, ${tile.phaseIdx || 0})">${formatMatchRating(tile.rating)}</button>`;
       }
       if (tile.type === 'bench') {
-        return `<span class="pp-l12-tile bench${friendlyCls}" title="${escapeAttr(tile.title)}">${benchSvg}${friendlyTag}</span>`;
+        return `<span class="pp-l12-tile bench${friendlyCls}" title="${escapeAttr(tile.title)}">${benchSvg}</span>`;
       }
       if (tile.type === 'injury') {
         return `<span class="pp-l12-tile injury ${tile.count > 1 ? 'wide' : ''}" title="${escapeAttr(tile.title)}">+${tile.count > 1 ? ` ${tile.count}` : ''}</span>`;
@@ -6948,9 +6947,9 @@ function renderPlayerLast12Months(player) {
       <div class="pp-last12-grid">${rowsHtml}</div>
 
       <div class="pp-last12-legend">
-        <div class="pp-l12-legend-item"><span class="pp-l12-legend-friendly">ТМ</span><span>Товарищеский матч (не учитывается в статистике)</span></div>
         <div class="pp-l12-legend-item"><span class="pp-l12-legend-mark" style="color:#f87171;">+</span><span>Матчи, пропущенные из-за травмы</span></div>
         <div class="pp-l12-legend-item"><span class="pp-l12-legend-mark" style="color:#f87171;">⊘</span><span>Матчи, пропущенные / дисквалификация</span></div>
+        <div class="pp-l12-legend-item"><span class="pp-l12-legend-friendly" aria-hidden="true"></span><span>Товарищеский матч (не учитывается в статистике)</span></div>
       </div>
     </div>
   `;
