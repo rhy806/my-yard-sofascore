@@ -736,6 +736,7 @@
       <div class="modal-nav-tabs">
         <button class="modal-tab-btn active" onclick="switchMatchSubTab('overview', this)">Обзор</button>
         <button class="modal-tab-btn" onclick="switchMatchSubTab('lineups', this)">Составы и оценки</button>
+        <button class="modal-tab-btn" onclick="switchMatchSubTab('media', this)">Медиа</button>
       </div>
 
       <div class="sofa-modal-body">
@@ -810,6 +811,24 @@
             </div>
             <div id="absences-list"></div>
           </div>
+        </div>
+
+        <div id="subtab-media" style="display:none;">
+          <div id="match-media-admin-form" class="media-admin-panel" style="display:none;">
+            <div class="news-admin-title">➕ Добавить медиа матча</div>
+
+            <label class="media-file-label">
+              📁 Выбрать фото или видео из медиатеки
+              <input type="file" id="match-media-file-input" accept="image/*,video/*" style="display:none;" onchange="handleMatchMediaFileSelect(event)">
+            </label>
+            <div id="match-media-file-name" class="file-name-hint">Файл не выбран</div>
+
+            <textarea id="match-media-caption-input" rows="3" placeholder="Введите подпись..."></textarea>
+
+            <button id="match-media-save-btn" onclick="saveMatchMediaPost()" class="form-btn" style="margin-top: 4px;">Опубликовать</button>
+          </div>
+
+          <div id="match-media-feed"></div>
         </div>
       </div>
     </div>

@@ -6358,3 +6358,71 @@ html.tg-fullscreen .bottom-nav {
     padding: 14px 16px;
   }
 }
+
+/* ПОМЕТКИ ТОВАРИЩЕСКИХ МАТЧЕЙ (ФОРМА КОМАНДЫ, 9 МЕСЯЦЕВ, РАЗБОР МАТЧА) */
+.sofa-form-circle-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sofa-form-friendly-badge {
+  position: absolute;
+  top: -5px;
+  right: -8px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--card-bg);
+  border: 1px solid var(--brand);
+  color: var(--brand-text);
+  font-size: 8px;
+  font-weight: 900;
+  line-height: 1.1;
+  letter-spacing: 0.03em;
+  pointer-events: none;
+}
+
+.pp-l12-tile.is-friendly {
+  position: relative;
+  padding: 0 6px;
+  gap: 4px;
+  outline: 1.5px dashed rgba(255, 255, 255, 0.7);
+  outline-offset: -2px;
+}
+
+.pp-l12-friendly-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 3.5px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.38);
+  color: #ffffff;
+  font-size: 8.5px;
+  font-weight: 900;
+  line-height: 1.15;
+  letter-spacing: 0.03em;
+  text-shadow: none;
+  pointer-events: none;
+}
+
+.pp-l12-legend-friendly {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--card-inner);
+  border: 1px solid var(--brand);
+  color: var(--brand-text);
+  font-size: 9px;
+  font-weight: 900;
+  line-height: 1.1;
+}
+
+.mp-info-pill.friendly {
+  background: var(--brand-soft);
+  border-color: var(--brand);
+  color: var(--brand-text);
+}

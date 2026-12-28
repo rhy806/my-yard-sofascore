@@ -1197,7 +1197,7 @@ function getDefaultLineup() {
    ========================================================================== */
 const CLUB_TAB_ORDER = ['details', 'matches', 'squad', 'top'];
 const PROFILE_TAB_ORDER = ['details', 'matches', 'career', 'trophies', 'media'];
-const MATCH_SUBTAB_ORDER = ['overview', 'lineups'];
+const MATCH_SUBTAB_ORDER = ['overview', 'lineups', 'media'];
 
 let lastClubTab = 'details';
 let lastProfileTab = 'details';
@@ -1747,21 +1747,26 @@ function renderUpcomingWidget() {
 function renderTeamFormWidget() {
   const container = document.getElementById('team-form-widget');
   if (!container) return;
-  const finishedMatches = allMatches.filter(m => m.status === 'finished');
+  const formMatches = allMatches.filter(m => m.status === 'finished' || m.status === 'friendly');
 
-  if (finishedMatches.length === 0) {
+  if (formMatches.length === 0) {
     container.innerHTML = `<div class="sofa-empty-inline">Недостаточно матчей для аналитики</div>`;
     return;
   }
 
   let html = '<div class="form-container">';
-  finishedMatches.slice(0, 5).reverse().forEach(m => {
+  formMatches.slice(0, 5).reverse().forEach(m => {
     const out = getOurMatchOutcome(m);
     if (out) {
+      const isFriendly = m.status === 'friendly';
+      const friendlyPrefix = isFriendly ? 'Товарищеский матч • ' : '';
       html += `
-        <div class="sofa-form-item" onclick="openMatchModal(${m.id})" title="${m.team1} ${m.score} ${m.team2}">
+        <div class="sofa-form-item${isFriendly ? ' is-friendly' : ''}" onclick="openMatchModal(${m.id})" title="${friendlyPrefix}${m.team1} ${m.score} ${m.team2}">
           <span class="sofa-form-score">${out.ourS}:${out.oppS}</span>
-          <div class="form-circle ${out.cls}">${out.ruLabel}</div>
+          <div class="sofa-form-circle-wrap">
+            <div class="form-circle ${out.cls}">${out.ruLabel}</div>
+            ${isFriendly ? '<span class="sofa-form-friendly-badge">ТМ</span>' : ''}
+          </div>
           <span class="sofa-form-opp">${out.oppName || 'Матч'}</span>
         </div>
       `;
@@ -2069,6 +2074,8 @@ function openMatchModal(matchId) {
   const firstMatchTab = document.querySelector('#match-details-modal .modal-tab-btn');
   switchMatchSubTab('overview', firstMatchTab);
 
+  resetMatchMediaEditor();
+  matchMediaPosts = [];
   renderMatchMvpCard(match);
   renderMatchGoalsTimeline(match);
   selectLineupTeam(1);
@@ -2143,11 +2150,18 @@ function switchMatchSubTab(tab, btn) {
 
   const ov = document.getElementById('subtab-overview');
   const ln = document.getElementById('subtab-lineups');
-  ov.style.display = tab === 'overview' ? 'block' : 'none';
-  ln.style.display = tab === 'lineups' ? 'block' : 'none';
+  const md = document.getElementById('subtab-media');
+  if (ov) ov.style.display = tab === 'overview' ? 'block' : 'none';
+  if (ln) ln.style.display = tab === 'lineups' ? 'block' : 'none';
+  if (md) md.style.display = tab === 'media' ? 'block' : 'none';
+
+  if (tab === 'media' && currentMatchObject) {
+    loadMatchMediaPosts(currentMatchObject.id);
+  }
 
   if (changed) {
-    playTabAnimation(tab === 'overview' ? ov : ln, dir);
+    const activeEl = tab === 'overview' ? ov : (tab === 'lineups' ? ln : md);
+    playTabAnimation(activeEl, dir);
   }
   requestAnimationFrame(() => updateTabInkBar('#match-details-modal .modal-nav-tabs', !changed));
 }
@@ -2408,6 +2422,12 @@ function renderMatchLineupView(teamNum) {
         </div>`;
       }
 
+      const formatPitchShortName = (fullName) => {
+        const parts = String(fullName || '').trim().split(/\s+/).filter(Boolean);
+        if (parts.length <= 1) return parts[0] || '';
+        return `${parts[0]} ${parts[1].charAt(0).toUpperCase()}.`;
+      };
+
       el.innerHTML = `
         <div class="pitch-node-head">
           <div class="player-avatar-circle ${p.isGk ? 'gk' : ''} ${extraAvatarClass}">${renderAvatarInner(foundInSquad?.photo_url || p.photo_url, p.num || '•')}</div>
@@ -2417,7 +2437,7 @@ function renderMatchLineupView(teamNum) {
           ${isMvp ? `<span class="pitch-mvp-rating-badge" style="background-color: ${ratingColor};" title="Игрок матча (MVP)"><img src="${ASSET_ICON_MVP}" alt="MVP"></span>` : ''}
           <div class="player-rating-badge" style="background-color: ${ratingColor};">${formatMatchRating(pRating)}</div>
         </div>
-        <div class="player-name-label">${p.num ? p.num + ' ' : ''}${p.name}</div>
+        <div class="player-name-label" title="${p.name}">${p.num ? p.num + ' ' : ''}${formatPitchShortName(p.name)}</div>
       `;
       pitchContainer.appendChild(el);
     };
@@ -2785,6 +2805,7 @@ function openMatchPlayerBreakdownModal(teamNum, playerIdx, phaseIdx = 0, swipeDi
       </div>
 
       <div class="mp-badges-strip mp-anim-block" style="--d:2;">
+        ${match.status === 'friendly' ? `<span class="mp-info-pill friendly">Товарищеский матч</span>` : ''}
         ${isMvp ? `<span class="mp-info-pill mvp">⭐ Игрок матча (MVP)</span>` : ''}
         <span class="mp-info-pill">${p.num ? '#' + p.num + ' • ' : ''}${posLabel}</span>
         <span class="mp-info-pill">${teamNum === 1 ? (match.team1 || 'Команда 1') : (match.team2 || 'Команда 2')}</span>
@@ -5572,6 +5593,174 @@ async function deleteMediaPost(id) {
 }
 
 /* ==========================================================================
+   МЕДИА МАТЧ-ЦЕНТРА (ХРАНИТСЯ В media_posts С player_id = "match_<id>")
+   ========================================================================== */
+let matchMediaPosts = [];
+let selectedMatchMediaBase64 = null;
+let selectedMatchMediaType = 'image';
+let editingMatchMediaPostId = null;
+
+function resetMatchMediaEditor() {
+  editingMatchMediaPostId = null;
+  selectedMatchMediaBase64 = null;
+  selectedMatchMediaType = 'image';
+  const fileInput = document.getElementById('match-media-file-input');
+  if (fileInput) fileInput.value = '';
+  const fileName = document.getElementById('match-media-file-name');
+  if (fileName) fileName.innerText = 'Файл не выбран';
+  const captionInput = document.getElementById('match-media-caption-input');
+  if (captionInput) captionInput.value = '';
+  const btn = document.getElementById('match-media-save-btn');
+  if (btn) btn.innerText = 'Опубликовать';
+}
+
+async function loadMatchMediaPosts(matchId) {
+  const idToLoad = matchId || currentMatchObject?.id;
+  if (!idToLoad) return;
+
+  const container = document.getElementById('match-media-feed');
+  if (container && matchMediaPosts.length === 0) {
+    container.innerHTML = '<div class="empty-card-placeholder">Загрузка медиа...</div>';
+  }
+
+  try {
+    const { data, error } = await supabaseClient
+      .from(MEDIA_TABLE)
+      .select('*')
+      .eq('player_id', `match_${idToLoad}`)
+      .order('created_at', { ascending: false });
+
+    if (error) throw error;
+    matchMediaPosts = data || [];
+    renderMatchMediaFeed();
+  } catch (err) {
+    console.error('Ошибка загрузки медиа матча:', err.message);
+    if (container) container.innerHTML = '<div class="empty-card-placeholder">Не удалось загрузить медиа</div>';
+  }
+}
+
+function handleMatchMediaFileSelect(event) {
+  const file = event.target.files[0];
+  const fileNameElem = document.getElementById('match-media-file-name');
+
+  if (!file) {
+    selectedMatchMediaBase64 = null;
+    if (fileNameElem) fileNameElem.innerText = 'Файл не выбран';
+    return;
+  }
+
+  if (fileNameElem) fileNameElem.innerText = file.name;
+  selectedMatchMediaType = file.type.startsWith('video') ? 'video' : 'image';
+
+  const reader = new FileReader();
+  reader.onload = function(e) { selectedMatchMediaBase64 = e.target.result; };
+  reader.readAsDataURL(file);
+}
+
+function renderMatchMediaFeed() {
+  const container = document.getElementById('match-media-feed');
+  const adminPanel = document.getElementById('match-media-admin-form');
+  if (!container) return;
+
+  if (adminPanel) adminPanel.style.display = isAdmin ? 'flex' : 'none';
+
+  if (matchMediaPosts.length === 0) {
+    container.innerHTML = '<div class="empty-card-placeholder">Посты отсутствуют</div>';
+    return;
+  }
+
+  container.innerHTML = matchMediaPosts.map(post => {
+    let mediaTag = '';
+    if (post.src) {
+      const isVideo = post.type === 'video';
+      mediaTag = isVideo
+        ? `<video src="${post.src}" class="media-asset" controls playsinline></video>`
+        : `<img src="${post.src}" class="media-asset" alt="media" onclick="window.openLightbox(this.src, false)" style="cursor:pointer;">`;
+    }
+
+    const adminButtons = isAdmin ? `
+      <div class="media-admin-actions">
+        <button class="btn-sm-edit" onclick="editMatchMediaPost(${post.id})">Изм.</button>
+        <button class="btn-sm-delete" onclick="deleteMatchMediaPost(${post.id})">Уд.</button>
+      </div>
+    ` : '<div></div>';
+
+    const shareBtnHtml = `<button type="button" class="share-icon-btn sm" onclick="shareMatchMediaPostLink(${post.id})" title="Поделиться ссылкой на пост" aria-label="Поделиться"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg></button>`;
+    return `
+      <div class="media-card" id="match-media-post-${post.id}">
+        ${mediaTag}
+        ${post.caption ? `<div class="media-caption">${post.caption}</div>` : ''}
+        <div class="media-footer">
+          ${adminButtons}
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span class="media-date">${formatDate(post.created_at)}</span>
+            ${shareBtnHtml}
+          </div>
+        </div>
+        <div class="post-social-slot" id="social-media-${post.id}"></div>
+      </div>
+    `;
+  }).join('');
+
+  if (typeof loadPostSocialForType === 'function') {
+    loadPostSocialForType('media', matchMediaPosts.map(p => String(p.id)));
+  }
+}
+
+async function saveMatchMediaPost() {
+  const matchId = currentMatchObject?.id;
+  if (!matchId) return alert('Не удалось определить матч!');
+
+  const captionInput = document.getElementById('match-media-caption-input');
+  const caption = captionInput ? captionInput.value.trim() : '';
+  if (!caption && !selectedMatchMediaBase64) return alert('Напишите текст или выберите файл!');
+
+  if (editingMatchMediaPostId) {
+    const updateData = { caption: caption || null };
+    if (selectedMatchMediaBase64) {
+      updateData.src = selectedMatchMediaBase64;
+      updateData.type = selectedMatchMediaType;
+    }
+    const { error } = await supabaseClient.from(MEDIA_TABLE).update(updateData).eq('id', editingMatchMediaPostId);
+    if (error) return alert('Ошибка при обновлении: ' + error.message);
+  } else {
+    const newPost = {
+      player_id: `match_${matchId}`,
+      type: selectedMatchMediaBase64 ? selectedMatchMediaType : 'text',
+      src: selectedMatchMediaBase64 || null,
+      caption: caption || null
+    };
+    const { error } = await supabaseClient.from(MEDIA_TABLE).insert([newPost]).select('id');
+    if (error) return alert('Ошибка публикации: ' + error.message);
+    recordStaffAction('news');
+  }
+
+  resetMatchMediaEditor();
+  await loadMatchMediaPosts(matchId);
+}
+
+function editMatchMediaPost(id) {
+  const post = matchMediaPosts.find(p => String(p.id) === String(id));
+  if (!post) return;
+  editingMatchMediaPostId = post.id;
+  const captionInput = document.getElementById('match-media-caption-input');
+  if (captionInput) captionInput.value = post.caption || '';
+  const fileName = document.getElementById('match-media-file-name');
+  if (fileName) fileName.innerText = 'Заменить медиа (необязательно)';
+  const btn = document.getElementById('match-media-save-btn');
+  if (btn) btn.innerText = 'Сохранить изменения';
+  document.getElementById('match-media-admin-form')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+async function deleteMatchMediaPost(id) {
+  if (!confirm('Удалить эту публикацию?')) return;
+  const { error } = await supabaseClient.from(MEDIA_TABLE).delete().eq('id', id);
+  recordStaffAction('news');
+  if (error) alert('Ошибка при удалении: ' + error.message);
+  else await loadMatchMediaPosts(currentMatchObject?.id);
+}
+
+/* ==========================================================================
    НОВОСТИ И АНАЛИТИЧЕСКИЕ ОТЧЕТЫ
    ========================================================================== */
 function formatSupabaseDate(dateString) {
@@ -6537,24 +6726,24 @@ function renderPlayerLast12Months(player) {
   const box = document.getElementById('pp-last12-box');
   if (!box || !player) return;
 
-  const officialMatches = allMatches
-    .filter(m => m.status === 'finished')
+  const allPlayedMatches = allMatches
+    .filter(m => m.status === 'finished' || m.status === 'friendly')
     .map(m => ({ match: m, ym: parseMatchDateToYM(m.match_date) }))
     .filter(x => x.ym !== null);
 
   // Определяем опорный (самый свежий) месяц
   let anchorYear = new Date().getFullYear();
   let anchorMonth = new Date().getMonth();
-  if (officialMatches.length > 0) {
-    let best = officialMatches[0].ym;
-    officialMatches.forEach(({ ym }) => {
+  if (allPlayedMatches.length > 0) {
+    let best = allPlayedMatches[0].ym;
+    allPlayedMatches.forEach(({ ym }) => {
       if (ym.year > best.year || (ym.year === best.year && ym.month > best.month)) best = ym;
     });
     anchorYear = best.year;
     anchorMonth = best.month;
   }
 
-  // Строим 12 месяцев сверху вниз (от самого свежего)
+  // Строим 9 месяцев сверху вниз (от самого свежего)
   const months = [];
   for (let i = 0; i < 9; i++) {
     let m = anchorMonth - i;
@@ -6567,7 +6756,7 @@ function renderPlayerLast12Months(player) {
   let ratingSum = 0, ratingCount = 0, totalGoals = 0, totalAssists = 0;
 
   // Сортируем матчи по дате (внутри месяца слева направо от ранних к поздним)
-  const sorted = [...officialMatches].sort((a, b) => {
+  const sorted = [...allPlayedMatches].sort((a, b) => {
     if (a.ym.year !== b.ym.year) return a.ym.year - b.ym.year;
     if (a.ym.month !== b.ym.month) return a.ym.month - b.ym.month;
     return (a.ym.day || 0) - (b.ym.day || 0);
@@ -6577,6 +6766,7 @@ function renderPlayerLast12Months(player) {
     const bucket = monthMap.get(`${ym.year}-${ym.month}`);
     if (!bucket) return;
 
+    const isFriendly = match.status === 'friendly';
     let playedEntry = null;
     let onBench = false;
 
@@ -6602,7 +6792,8 @@ function renderPlayerLast12Months(player) {
         const r = (pl.rating !== undefined && pl.rating !== null) ? parseFloat(pl.rating) : 6.0;
         const g = Number(pl.stats?.goals || 0);
         const a = Number(pl.stats?.assists || 0);
-        playedEntry = { type: 'played', matchId: match.id, teamNum: tNum, playerIdx: pIdx, phaseIdx, rating: r, goals: g, assists: a, title: `${match.team1} ${match.score || ''} ${match.team2}` };
+        const prefix = isFriendly ? 'Товарищеский матч • ' : '';
+        playedEntry = { type: 'played', isFriendly, matchId: match.id, teamNum: tNum, playerIdx: pIdx, phaseIdx, rating: r, goals: g, assists: a, title: `${prefix}${match.team1} ${match.score || ''} ${match.team2}` };
         break;
       }
       if (Array.isArray(lineup.bench) && lineup.bench.some(bn => isSamePlayerName(bn.name || bn, player.name))) {
@@ -6611,16 +6802,20 @@ function renderPlayerLast12Months(player) {
     }
 
     if (playedEntry) {
-      ratingSum += playedEntry.rating;
-      ratingCount++;
-      totalGoals += playedEntry.goals;
-      totalAssists += playedEntry.assists;
+      // Товарищеские матчи отображаются плиткой, но НЕ влияют на статистику
+      if (!isFriendly) {
+        ratingSum += playedEntry.rating;
+        ratingCount++;
+        totalGoals += playedEntry.goals;
+        totalAssists += playedEntry.assists;
+      }
       bucket.tiles.push(playedEntry);
       return;
     }
 
     if (onBench) {
-      bucket.tiles.push({ type: 'bench', title: `На скамейке • ${match.team1} — ${match.team2}` });
+      const prefix = isFriendly ? 'Товарищеский матч • ' : '';
+      bucket.tiles.push({ type: 'bench', isFriendly, title: `${prefix}На скамейке • ${match.team1} — ${match.team2}` });
       return;
     }
 
@@ -6688,21 +6883,23 @@ function renderPlayerLast12Months(player) {
     }
 
     const tilesHtml = collapsed.map(tile => {
+      const friendlyCls = tile.isFriendly ? ' is-friendly' : '';
+      const friendlyTag = tile.isFriendly ? '<span class="pp-l12-friendly-tag">ТМ</span>' : '';
       if (tile.type === 'played') {
         if (currentLast12Metric === 'goals') {
           const hasG = tile.goals > 0;
           const bg = hasG ? (tile.goals >= 3 ? '#374DF5' : '#00ADC4') : '';
-          return `<button type="button" class="pp-l12-tile ${hasG ? '' : 'muted'}" ${bg ? `style="background:${bg};"` : ''} title="${escapeAttr(tile.title)} • Голы: ${tile.goals}" onclick="openMatchBreakdownFromProfileTile(${tile.matchId}, ${tile.teamNum}, ${tile.playerIdx}, ${tile.phaseIdx || 0})">${tile.goals}</button>`;
+          return `<button type="button" class="pp-l12-tile ${hasG ? '' : 'muted'}${friendlyCls}" ${bg ? `style="background:${bg};"` : ''} title="${escapeAttr(tile.title)} • Голы: ${tile.goals}" onclick="openMatchBreakdownFromProfileTile(${tile.matchId}, ${tile.teamNum}, ${tile.playerIdx}, ${tile.phaseIdx || 0})">${tile.goals}${friendlyTag}</button>`;
         }
         if (currentLast12Metric === 'assists') {
           const hasA = tile.assists > 0;
           const bg = hasA ? (tile.assists >= 3 ? '#374DF5' : '#00C424') : '';
-          return `<button type="button" class="pp-l12-tile ${hasA ? '' : 'muted'}" ${bg ? `style="background:${bg};"` : ''} title="${escapeAttr(tile.title)} • Ассисты: ${tile.assists}" onclick="openMatchBreakdownFromProfileTile(${tile.matchId}, ${tile.teamNum}, ${tile.playerIdx}, ${tile.phaseIdx || 0})">${tile.assists}</button>`;
+          return `<button type="button" class="pp-l12-tile ${hasA ? '' : 'muted'}${friendlyCls}" ${bg ? `style="background:${bg};"` : ''} title="${escapeAttr(tile.title)} • Ассисты: ${tile.assists}" onclick="openMatchBreakdownFromProfileTile(${tile.matchId}, ${tile.teamNum}, ${tile.playerIdx}, ${tile.phaseIdx || 0})">${tile.assists}${friendlyTag}</button>`;
         }
-        return `<button type="button" class="pp-l12-tile" style="background:${getRatingColor(tile.rating)};" title="${escapeAttr(tile.title)} • Рейтинг: ${formatMatchRating(tile.rating)}" onclick="openMatchBreakdownFromProfileTile(${tile.matchId}, ${tile.teamNum}, ${tile.playerIdx}, ${tile.phaseIdx || 0})">${formatMatchRating(tile.rating)}</button>`;
+        return `<button type="button" class="pp-l12-tile${friendlyCls}" style="background:${getRatingColor(tile.rating)};" title="${escapeAttr(tile.title)} • Рейтинг: ${formatMatchRating(tile.rating)}" onclick="openMatchBreakdownFromProfileTile(${tile.matchId}, ${tile.teamNum}, ${tile.playerIdx}, ${tile.phaseIdx || 0})">${formatMatchRating(tile.rating)}${friendlyTag}</button>`;
       }
       if (tile.type === 'bench') {
-        return `<span class="pp-l12-tile bench" title="${escapeAttr(tile.title)}">${benchSvg}</span>`;
+        return `<span class="pp-l12-tile bench${friendlyCls}" title="${escapeAttr(tile.title)}">${benchSvg}${friendlyTag}</span>`;
       }
       if (tile.type === 'injury') {
         return `<span class="pp-l12-tile injury ${tile.count > 1 ? 'wide' : ''}" title="${escapeAttr(tile.title)}">+${tile.count > 1 ? ` ${tile.count}` : ''}</span>`;
@@ -6751,6 +6948,7 @@ function renderPlayerLast12Months(player) {
       <div class="pp-last12-grid">${rowsHtml}</div>
 
       <div class="pp-last12-legend">
+        <div class="pp-l12-legend-item"><span class="pp-l12-legend-friendly">ТМ</span><span>Товарищеский матч (не учитывается в статистике)</span></div>
         <div class="pp-l12-legend-item"><span class="pp-l12-legend-mark" style="color:#f87171;">+</span><span>Матчи, пропущенные из-за травмы</span></div>
         <div class="pp-l12-legend-item"><span class="pp-l12-legend-mark" style="color:#f87171;">⊘</span><span>Матчи, пропущенные / дисквалификация</span></div>
       </div>
@@ -7604,6 +7802,15 @@ function shareMediaPostLink(postId) {
   copyShareUrl(url, 'Медиа-пост');
 }
 
+function shareMatchMediaPostLink(postId) {
+  const mid = currentMatchObject?.id;
+  if (!mid || !postId) return;
+  const url = isInsideTelegramMiniApp()
+    ? buildTgMiniAppLink(`matchmedia_${mid}_${postId}`)
+    : `${getShareBaseUrl()}?match=${encodeURIComponent(mid)}&subtab=media&media=${encodeURIComponent(postId)}`;
+  copyShareUrl(url, 'Медиа-пост матча');
+}
+
 function shareNewsPostLink(postId) {
   if (!postId) return;
   const url = isInsideTelegramMiniApp()
@@ -7667,7 +7874,12 @@ function getDeepLinkParams() {
 
   const startParam = (window.Telegram?.WebApp?.initDataUnsafe?.start_param) || urlParams.get('tgWebAppStartParam') || '';
   if (startParam && !matchId && !playerId && !newsId && !tabId) {
-    if (startParam.startsWith('match_')) {
+    if (startParam.startsWith('matchmedia_')) {
+      const parts = startParam.slice(11).split('_');
+      matchId = parts[0];
+      mediaId = parts[1] || null;
+      subtab = 'media';
+    } else if (startParam.startsWith('match_')) {
       const parts = startParam.slice(6).split('_');
       matchId = parts[0];
       if (parts[1]) subtab = parts[1];
@@ -7711,10 +7923,15 @@ async function handleDeepLinkOnLoad() {
     if (found) {
       deepLinkHandled = true;
       openMatchModal(found.id);
-      if (subtab && MATCH_SUBTAB_ORDER.includes(subtab)) {
-        const idx = MATCH_SUBTAB_ORDER.indexOf(subtab);
+      const targetSub = mediaId ? 'media' : (subtab && MATCH_SUBTAB_ORDER.includes(subtab) ? subtab : null);
+      if (targetSub) {
+        const idx = MATCH_SUBTAB_ORDER.indexOf(targetSub);
         const btn = document.querySelectorAll('#match-details-modal .modal-tab-btn')[idx];
-        switchMatchSubTab(subtab, btn);
+        switchMatchSubTab(targetSub, btn);
+        if (mediaId) {
+          await loadMatchMediaPosts(found.id);
+          setTimeout(() => scrollAndHighlightEl(document.getElementById(`match-media-post-${mediaId}`)), 120);
+        }
       }
     }
     return;
