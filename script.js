@@ -6339,6 +6339,8 @@ window.addEventListener('DOMContentLoaded', () => {
   // В фоне подтягиваем свежие данные из Supabase; если нужной записи не было в кэше — откроем сразу по готовности её таблицы
   loadSquad().then(() => {
     handleDeepLinkOnLoad();
+    renderBallonDorWidgets();
+    syncBallonDorAdminForm();
     return loadSeasonsConfig();
   });
   loadMatches().then(() => handleDeepLinkOnLoad());
@@ -6351,6 +6353,7 @@ window.addEventListener('DOMContentLoaded', () => {
   hydrateInteractiveBannerFromCache();
   loadInteractiveBanner();
   initInteractiveBannerAdminListeners();
+  loadBallonDorData();
   loadAndMaybeShowPopupNews();
   loadTgBotUsername();
   loadUserRoles();
@@ -7720,6 +7723,624 @@ async function loadInteractiveBanner() {
 }
 
 /* ==========================================================================
+   ГОЛОСОВАНИЕ ЗА ЗОЛОТОЙ МЯЧ (YAITS BALLON D'OR)
+   ========================================================================== */
+const BALLON_DOR_CONFIG_KEY = 'ballon_dor_config';
+const BALLON_DOR_VOTES_KEY = 'ballon_dor_votes';
+const BALLON_DOR_MAX_NOMINEES = 8;
+
+let ballonDorConfig = {
+  id: 'default',
+  enabled: false,
+  title: 'Золотой мяч ФК Яйц 2026',
+  subtitle: 'Выберите лучшего игрока сезона среди 8 номинантов',
+  status: 'open', // 'open' | 'closed'
+  hideResultsWhileOpen: true,
+  allowChangeVote: false,
+  nominees: [] // array of player IDs (strings)
+};
+
+let ballonDorVotesStore = {
+  pollId: 'default',
+  votes: {} // { "<tgUserId>": { playerId: "...", tgName: "...", tgUsername: "...", at: "..." } }
+};
+
+let ballonDorVotingBusy = false;
+
+function getBallonDorTrophyImgSrc() {
+  if (typeof AWARD_TROPHY_IMAGES !== 'undefined' && AWARD_TROPHY_IMAGES['👑']) {
+    return AWARD_TROPHY_IMAGES['👑'];
+  }
+  return '';
+}
+
+function getBallonDorNomineePlayers() {
+  if (!Array.isArray(ballonDorConfig.nominees) || ballonDorConfig.nominees.length === 0) return [];
+  const list = [];
+  ballonDorConfig.nominees.forEach(nid => {
+    const p = allSquad.find(x => String(x.id) === String(nid));
+    if (p) list.push(p);
+  });
+  return list;
+}
+
+function getBallonDorVoteStats() {
+  const votesMap = (ballonDorVotesStore && ballonDorVotesStore.votes && typeof ballonDorVotesStore.votes === 'object')
+    ? ballonDorVotesStore.votes
+    : {};
+  const counts = {};
+  let total = 0;
+  Object.values(votesMap).forEach(entry => {
+    if (!entry || entry.playerId === undefined || entry.playerId === null) return;
+    const key = String(entry.playerId);
+    counts[key] = (counts[key] || 0) + 1;
+    total++;
+  });
+  return { counts, total, votesMap };
+}
+
+function getCurrentUserBallonDorVote() {
+  const user = (typeof getCurrentTelegramUser === 'function') ? getCurrentTelegramUser() : null;
+  if (!user || !user.id) return null;
+  const votesMap = ballonDorVotesStore?.votes || {};
+  return votesMap[String(user.id)] || null;
+}
+
+async function fetchBallonDorVotesFresh() {
+  try {
+    const { data } = await _supabase.from('app_settings').select('value').eq('key', BALLON_DOR_VOTES_KEY);
+    if (Array.isArray(data) && data.length > 0 && data[0].value) {
+      const parsed = JSON.parse(data[0].value);
+      if (parsed && typeof parsed === 'object') {
+        ballonDorVotesStore = {
+          pollId: parsed.pollId || ballonDorConfig.id || 'default',
+          votes: (parsed.votes && typeof parsed.votes === 'object') ? parsed.votes : {}
+        };
+      }
+    }
+  } catch (e) {}
+  return ballonDorVotesStore;
+}
+
+async function loadBallonDorData() {
+  try {
+    const { data } = await _supabase
+      .from('app_settings')
+      .select('key, value')
+      .in('key', [BALLON_DOR_CONFIG_KEY, BALLON_DOR_VOTES_KEY]);
+
+    (data || []).forEach(row => {
+      if (!row || !row.value) return;
+      try {
+        const parsed = JSON.parse(row.value);
+        if (row.key === BALLON_DOR_CONFIG_KEY && parsed && typeof parsed === 'object') {
+          ballonDorConfig = { ...ballonDorConfig, ...parsed };
+        } else if (row.key === BALLON_DOR_VOTES_KEY && parsed && typeof parsed === 'object') {
+          ballonDorVotesStore = {
+            pollId: parsed.pollId || ballonDorConfig.id || 'default',
+            votes: (parsed.votes && typeof parsed.votes === 'object') ? parsed.votes : {}
+          };
+        }
+      } catch (e) {}
+    });
+  } catch (e) {}
+
+  renderBallonDorWidgets();
+  syncBallonDorAdminForm();
+  const modal = document.getElementById('ballon-dor-modal');
+  if (modal && modal.classList.contains('active')) {
+    renderBallonDorModalBody();
+  }
+}
+
+async function persistAppSettingJson(key, obj) {
+  const valStr = JSON.stringify(obj);
+  const { data } = await _supabase.from('app_settings').select('id').eq('key', key);
+  if (Array.isArray(data) && data.length > 0) {
+    const { error } = await _supabase.from('app_settings').update({ value: valStr }).eq('id', data[0].id);
+    if (error) throw error;
+  } else {
+    const { error } = await _supabase.from('app_settings').insert([{ key, value: valStr }]);
+    if (error) throw error;
+  }
+}
+
+function renderBallonDorWidgets() {
+  const slots = [
+    document.getElementById('ballon-dor-widget-details'),
+    document.getElementById('ballon-dor-widget-top')
+  ].filter(Boolean);
+
+  const nominees = getBallonDorNomineePlayers();
+  if (!ballonDorConfig.enabled || nominees.length === 0) {
+    slots.forEach(s => { s.innerHTML = ''; s.style.display = 'none'; });
+    return;
+  }
+
+  const { total } = getBallonDorVoteStats();
+  const myVote = getCurrentUserBallonDorVote();
+  const myVotedPlayer = myVote ? allSquad.find(p => String(p.id) === String(myVote.playerId)) : null;
+  const isClosed = ballonDorConfig.status === 'closed';
+  const trophySrc = getBallonDorTrophyImgSrc();
+
+  const kickerText = isClosed ? 'ИТОГИ ГОЛОСОВАНИЯ' : 'ИДЁТ ГОЛОСОВАНИЕ';
+  const ctaText = isClosed ? 'Итоги' : (myVotedPlayer ? 'Результаты' : 'Голосовать');
+  const statusHint = myVotedPlayer
+    ? `Вы выбрали: ${myVotedPlayer.name}`
+    : (isClosed ? 'Победитель определён' : `${nominees.length} номинантов`);
+
+  const html = `
+    <div class="bdo-widget-card" onclick="openBallonDorModal()">
+      <div class="bdo-widget-trophy">
+        ${trophySrc ? `<img src="${trophySrc}" alt="Yaits Ballon d'Or">` : '👑'}
+      </div>
+      <div class="bdo-widget-info">
+        <div class="bdo-widget-kicker ${isClosed ? 'closed' : ''}">${kickerText}</div>
+        <div class="bdo-widget-title">${escapeAttr(ballonDorConfig.title || 'Золотой мяч ФК Яйц')}</div>
+        <div class="bdo-widget-meta">
+          <span>${escapeAttr(statusHint)}</span>
+          <span>•</span>
+          <span>Голосов: ${total}</span>
+        </div>
+      </div>
+      <button type="button" class="bdo-widget-cta" onclick="event.stopPropagation(); openBallonDorModal();">${ctaText}</button>
+    </div>
+  `;
+
+  slots.forEach(s => {
+    s.innerHTML = html;
+    s.style.display = 'block';
+  });
+}
+
+async function openBallonDorModal() {
+  const modal = document.getElementById('ballon-dor-modal');
+  if (!modal) return;
+  modal.style.zIndex = ++modalZCounter;
+  modal.classList.add('active');
+  syncBodyModalLock();
+
+  renderBallonDorModalBody();
+  await fetchBallonDorVotesFresh();
+  renderBallonDorModalBody();
+  renderBallonDorWidgets();
+}
+
+function closeBallonDorModal() {
+  const modal = document.getElementById('ballon-dor-modal');
+  if (modal) modal.classList.remove('active');
+  syncBodyModalLock();
+}
+
+function shareBallonDorLink() {
+  const url = isInsideTelegramMiniApp()
+    ? buildTgMiniAppLink('ballondor')
+    : `${getShareBaseUrl()}?ballondor=1`;
+  copyShareUrl(url, ballonDorConfig.title || 'Золотой мяч ФК Яйц');
+}
+
+function goToLoginFromBallonDor() {
+  closeBallonDorModal();
+  const profileBtn = document.getElementById('profile-nav-btn');
+  switchMainTab('profile', profileBtn);
+}
+
+function renderBallonDorModalBody() {
+  const body = document.getElementById('bdo-modal-body');
+  if (!body) return;
+
+  const subEl = document.getElementById('bdo-modal-top-sub');
+  const isClosed = ballonDorConfig.status === 'closed';
+  if (subEl) subEl.textContent = isClosed ? 'Итоги голосования' : 'Голосование открыто';
+
+  const nominees = getBallonDorNomineePlayers();
+  if (nominees.length === 0) {
+    body.innerHTML = '<div class="empty-card-placeholder">Номинанты ещё не выбраны администратором.</div>';
+    return;
+  }
+
+  const user = (typeof getCurrentTelegramUser === 'function') ? getCurrentTelegramUser() : null;
+  const isLoggedIn = Boolean(user && user.id);
+  const myVote = getCurrentUserBallonDorVote();
+  const myVotedId = myVote ? String(myVote.playerId) : null;
+  const myVotedPlayer = myVotedId ? nominees.find(p => String(p.id) === myVotedId) : null;
+
+  const { counts, total } = getBallonDorVoteStats();
+  // Пока голосование идёт — никому в окне голосования не показываем, кто сколько голосов получил
+  const showResults = isClosed;
+  const canVoteNow = !isClosed && isLoggedIn && (!myVotedId || ballonDorConfig.allowChangeVote);
+
+  const enriched = nominees.map((p, idx) => {
+    const v = counts[String(p.id)] || 0;
+    const pct = total > 0 ? Math.round((v / total) * 100) : 0;
+    const summary = getPlayerSeasonSummary(p);
+    return { player: p, votes: v, pct, summary, origIdx: idx };
+  });
+
+  const getAvgR = (item) => (item.summary && item.summary.avgRating) ? item.summary.avgRating : 0;
+  const sortByAvgRating = (a, b) => {
+    const diffR = getAvgR(b) - getAvgR(a);
+    if (Math.abs(diffR) > 0.0001) return diffR;
+    const diffG = (b.summary?.gls || 0) - (a.summary?.gls || 0);
+    if (diffG !== 0) return diffG;
+    return a.origIdx - b.origIdx;
+  };
+
+  // До финала сортируем по среднему рейтингу; после завершения — по голосам (при равенстве по рейтингу)
+  const displayList = (showResults && total > 0)
+    ? [...enriched].sort((a, b) => (b.votes - a.votes) || sortByAvgRating(a, b))
+    : [...enriched].sort(sortByAvgRating);
+
+  const topVotes = (showResults && total > 0) ? displayList[0].votes : 0;
+  const trophySrc = getBallonDorTrophyImgSrc();
+
+  let noticeHtml = '';
+  if (!isClosed && !isLoggedIn) {
+    noticeHtml = `
+      <div class="bdo-notice-bar auth">
+        <span>Голосование доступно только после входа через Telegram (1 голос на аккаунт).</span>
+        <button type="button" class="bdo-auth-btn" onclick="goToLoginFromBallonDor()">Войти через Telegram</button>
+      </div>
+    `;
+  } else if (myVotedPlayer) {
+    noticeHtml = `
+      <div class="bdo-notice-bar voted">
+        <span>Ваш голос учтён: <strong>${escapeAttr(myVotedPlayer.name)}</strong></span>
+        ${!isClosed ? `<button type="button" class="bdo-cancel-vote-btn" onclick="cancelBallonDorVote()">Отменить голос</button>` : ''}
+      </div>
+    `;
+  }
+
+  let winnerHtml = '';
+  if (isClosed && total > 0 && displayList[0].votes > 0) {
+    const w = displayList[0];
+    winnerHtml = `
+      <div class="bdo-winner-banner">
+        <div class="bdo-winner-avatar">${renderAvatarInner(w.player.photo_url, w.player.number || '★')}</div>
+        <div style="flex:1; min-width:0;">
+          <div class="bdo-widget-kicker" style="margin-bottom:2px;">ПОБЕДИТЕЛЬ YAITS BALLON D'OR</div>
+          <div style="font-size:17px; font-weight:900; color:var(--text);">${escapeAttr(w.player.name)}</div>
+          <div style="font-size:12.5px; font-weight:700; color:var(--text-secondary); margin-top:2px;">${w.votes} ${pluralizeRu(w.votes, 'голос', 'голоса', 'голосов')} (${w.pct}%) из ${total}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  const cardsHtml = displayList.map((item, rankIdx) => {
+    const p = item.player;
+    const pid = String(p.id);
+    const isPicked = myVotedId === pid;
+    const isLeader = showResults && topVotes > 0 && item.votes === topVotes;
+    const posStr = getPlayerPositionsString(p).split(',').map(s => s.trim()).filter(Boolean).slice(0, 2).join(', ');
+    const safeName = p.name.replace(/'/g, "\\'");
+    const rankNum = rankIdx + 1;
+    const rankCls = (showResults && total > 0) ? (rankNum === 1 ? 'r1' : (rankNum === 2 ? 'r2' : (rankNum === 3 ? 'r3' : ''))) : '';
+    const avgR = item.summary && item.summary.avgRating ? item.summary.avgRating : null;
+
+    let statsLine = '';
+    if (item.summary) {
+      statsLine = `
+        <div class="bdo-mini-stats">
+          <span>М: ${item.summary.mp}</span>
+          <span>Г: ${item.summary.gls}</span>
+          <span>П: ${item.summary.ast}</span>
+        </div>
+      `;
+    }
+
+    let votesBlockHtml = '';
+    if (showResults) {
+      votesBlockHtml = `
+        <div class="bdo-votes-block">
+          <div class="bdo-votes-row">
+            <span>${item.votes} ${pluralizeRu(item.votes, 'голос', 'голоса', 'голосов')}</span>
+            <span class="bdo-votes-pct">${item.pct}%</span>
+          </div>
+          <div class="bdo-bar-track">
+            <div class="bdo-bar-fill" style="width:${item.pct}%;"></div>
+          </div>
+        </div>
+      `;
+    }
+
+    let btnHtml = '';
+    if (!isClosed) {
+      if (isPicked) {
+        btnHtml = `<button type="button" class="bdo-vote-btn picked" onclick="cancelBallonDorVote()" title="Нажмите, чтобы отменить голос">Ваш выбор ✓ • Отменить</button>`;
+      } else if (canVoteNow) {
+        btnHtml = `<button type="button" class="bdo-vote-btn" onclick="castBallonDorVote('${pid}')">${myVotedId ? 'Выбрать' : 'Голосовать'}</button>`;
+      } else if (!isLoggedIn) {
+        btnHtml = `<button type="button" class="bdo-vote-btn" onclick="goToLoginFromBallonDor()">Войти для голоса</button>`;
+      }
+    }
+
+    return `
+      <div class="bdo-card ${isPicked ? 'is-picked' : ''} ${isLeader ? 'is-leader' : ''}">
+        <span class="bdo-rank-badge ${rankCls}">${showResults && total > 0 ? '#' + rankNum : (p.number ? '#' + p.number : rankNum)}</span>
+        ${avgR ? `<span class="bdo-rating-badge" style="background:${getRatingColor(avgR)};">${formatMatchRating(avgR)}</span>` : ''}
+        <div class="bdo-avatar" onclick="closeBallonDorModal(); openPlayerProfileByName('${safeName}')">
+          ${renderAvatarInner(p.photo_url, p.number || '•')}
+        </div>
+        <div class="bdo-name" onclick="closeBallonDorModal(); openPlayerProfileByName('${safeName}')">${escapeAttr(p.name)}</div>
+        <div class="bdo-pos">${escapeAttr(posStr || 'Игрок')}</div>
+        ${statsLine}
+        ${votesBlockHtml}
+        ${btnHtml}
+      </div>
+    `;
+  }).join('');
+
+  body.innerHTML = `
+    <div class="bdo-hero">
+      <div class="bdo-hero-trophy">${trophySrc ? `<img src="${trophySrc}" alt="Yaits Ballon d'Or">` : '👑'}</div>
+      <div class="bdo-hero-text">
+        <div class="bdo-hero-title">${escapeAttr(ballonDorConfig.title || 'Золотой мяч ФК Яйц')}</div>
+        ${ballonDorConfig.subtitle ? `<div class="bdo-hero-sub">${escapeAttr(ballonDorConfig.subtitle)}</div>` : ''}
+        <div class="bdo-hero-pills">
+          <span class="bdo-pill ${isClosed ? 'done' : 'gold'}">${isClosed ? 'Голосование завершено' : 'Голосование открыто'}</span>
+          <span class="bdo-pill">${nominees.length} номинантов</span>
+          <span class="bdo-pill">Всего голосов: ${total}</span>
+          ${(!showResults) ? `<span class="bdo-pill">Результаты скрыты до финала</span>` : ''}
+        </div>
+      </div>
+    </div>
+    ${noticeHtml}
+    ${winnerHtml}
+    <div class="bdo-grid">${cardsHtml}</div>
+  `;
+}
+
+async function castBallonDorVote(playerId) {
+  if (ballonDorVotingBusy) return;
+  if (ballonDorConfig.status === 'closed') return alert('Голосование уже завершено.');
+
+  const user = (typeof getCurrentTelegramUser === 'function') ? getCurrentTelegramUser() : null;
+  if (!user || !user.id) {
+    goToLoginFromBallonDor();
+    return;
+  }
+
+  const nominee = allSquad.find(p => String(p.id) === String(playerId));
+  if (!nominee) return;
+
+  ballonDorVotingBusy = true;
+  try {
+    await fetchBallonDorVotesFresh();
+    const uid = String(user.id);
+    if (ballonDorVotesStore.votes[uid] && !ballonDorConfig.allowChangeVote) {
+      alert('Вы уже проголосовали!');
+      renderBallonDorModalBody();
+      return;
+    }
+
+    const displayName = [user.first_name, user.last_name].filter(Boolean).join(' ').trim() || user.username || ('ID ' + uid);
+    ballonDorVotesStore.pollId = ballonDorConfig.id || 'default';
+    ballonDorVotesStore.votes[uid] = {
+      playerId: String(playerId),
+      tgName: displayName,
+      tgUsername: user.username || '',
+      at: new Date().toISOString()
+    };
+
+    await persistAppSettingJson(BALLON_DOR_VOTES_KEY, ballonDorVotesStore);
+    renderBallonDorModalBody();
+    renderBallonDorWidgets();
+    syncBallonDorAdminForm();
+    if (typeof showShareToast === 'function') {
+      showShareToast(`Голос за ${nominee.name} учтён!`);
+    }
+  } catch (e) {
+    alert('Ошибка сохранения голоса: ' + (e.message || e));
+  } finally {
+    ballonDorVotingBusy = false;
+  }
+}
+
+async function cancelBallonDorVote() {
+  if (ballonDorVotingBusy) return;
+  if (ballonDorConfig.status === 'closed') return alert('Голосование уже завершено, отменить голос нельзя.');
+
+  const user = (typeof getCurrentTelegramUser === 'function') ? getCurrentTelegramUser() : null;
+  if (!user || !user.id) return;
+
+  ballonDorVotingBusy = true;
+  try {
+    await fetchBallonDorVotesFresh();
+    const uid = String(user.id);
+    if (!ballonDorVotesStore.votes[uid]) {
+      renderBallonDorModalBody();
+      return;
+    }
+
+    delete ballonDorVotesStore.votes[uid];
+    await persistAppSettingJson(BALLON_DOR_VOTES_KEY, ballonDorVotesStore);
+    renderBallonDorModalBody();
+    renderBallonDorWidgets();
+    syncBallonDorAdminForm();
+    if (typeof showShareToast === 'function') {
+      showShareToast('Ваш голос отменён — можно выбрать другого игрока');
+    }
+  } catch (e) {
+    alert('Ошибка отмены голоса: ' + (e.message || e));
+  } finally {
+    ballonDorVotingBusy = false;
+  }
+}
+
+function updateBallonDorAdminCount() {
+  const checked = document.querySelectorAll('#bdo-admin-nominees-list input[type="checkbox"]:checked');
+  const cntEl = document.getElementById('bdo-admin-nominees-count');
+  if (cntEl) cntEl.textContent = String(checked.length);
+}
+
+function onToggleBallonDorNominee(cb) {
+  const checked = document.querySelectorAll('#bdo-admin-nominees-list input[type="checkbox"]:checked');
+  if (checked.length > BALLON_DOR_MAX_NOMINEES) {
+    cb.checked = false;
+    alert(`Можно выбрать не более ${BALLON_DOR_MAX_NOMINEES} номинантов.`);
+    return;
+  }
+  updateBallonDorAdminCount();
+}
+
+function autoSelectTop8BallonDorNominees() {
+  const ranked = [...allSquad].sort((a, b) => {
+    const sa = getPlayerSeasonSummary(a);
+    const sb = getPlayerSeasonSummary(b);
+    const ra = sa && sa.avgRating ? sa.avgRating : 0;
+    const rb = sb && sb.avgRating ? sb.avgRating : 0;
+    if (rb !== ra) return rb - ra;
+    return (sb?.gls || 0) - (sa?.gls || 0);
+  }).slice(0, BALLON_DOR_MAX_NOMINEES).map(p => String(p.id));
+
+  document.querySelectorAll('#bdo-admin-nominees-list input[type="checkbox"]').forEach(cb => {
+    cb.checked = ranked.includes(String(cb.value));
+  });
+  updateBallonDorAdminCount();
+}
+
+function syncBallonDorAdminForm() {
+  const banner = document.getElementById('bdo-admin-status-banner');
+  const enEl = document.getElementById('bdo-admin-enabled');
+  const titleEl = document.getElementById('bdo-admin-title');
+  const subEl = document.getElementById('bdo-admin-subtitle');
+  const statusEl = document.getElementById('bdo-admin-status');
+  const hideEl = document.getElementById('bdo-admin-hide-results');
+  const changeEl = document.getElementById('bdo-admin-allow-change');
+  const listEl = document.getElementById('bdo-admin-nominees-list');
+  const sumEl = document.getElementById('bdo-admin-votes-summary');
+
+  const { counts, total, votesMap } = getBallonDorVoteStats();
+
+  if (enEl) enEl.checked = Boolean(ballonDorConfig.enabled);
+  if (titleEl) titleEl.value = ballonDorConfig.title || 'Золотой мяч ФК Яйц 2026';
+  if (subEl) subEl.value = ballonDorConfig.subtitle || 'Выберите лучшего игрока сезона среди 8 номинантов';
+  if (statusEl) statusEl.value = ballonDorConfig.status === 'closed' ? 'closed' : 'open';
+  if (hideEl) hideEl.checked = Boolean(ballonDorConfig.hideResultsWhileOpen);
+  if (changeEl) changeEl.checked = Boolean(ballonDorConfig.allowChangeVote);
+
+  if (banner) {
+    if (ballonDorConfig.enabled) {
+      const stTxt = ballonDorConfig.status === 'closed' ? 'Завершено' : 'Идёт голосование';
+      banner.textContent = `Статус: активно • ${stTxt} • Голосов: ${total}`;
+    } else {
+      banner.textContent = `Статус: выключено • Голосов: ${total}`;
+    }
+  }
+
+  if (listEl) {
+    const selectedSet = new Set((ballonDorConfig.nominees || []).map(String));
+    if (allSquad.length === 0) {
+      listEl.innerHTML = '<div style="grid-column:1/-1; font-size:12px; color:var(--hint);">Загрузка состава...</div>';
+    } else {
+      listEl.innerHTML = allSquad.map(p => {
+        const checked = selectedSet.has(String(p.id)) ? 'checked' : '';
+        return `
+          <label class="bdo-admin-nominee-opt">
+            <input type="checkbox" value="${p.id}" ${checked} onchange="onToggleBallonDorNominee(this)">
+            <span>${p.number ? '#' + p.number + ' ' : ''}${escapeAttr(p.name)}</span>
+          </label>
+        `;
+      }).join('');
+    }
+    updateBallonDorAdminCount();
+  }
+
+  if (sumEl) {
+    const nominees = getBallonDorNomineePlayers();
+    if (nominees.length === 0) {
+      sumEl.innerHTML = '';
+      return;
+    }
+    const sorted = [...nominees].map(p => ({
+      player: p,
+      votes: counts[String(p.id)] || 0
+    })).sort((a, b) => b.votes - a.votes);
+
+    const rowsHtml = sorted.map((row, idx) => {
+      const pct = total > 0 ? Math.round((row.votes / total) * 100) : 0;
+      return `
+        <div class="bdo-admin-vote-row">
+          <span>${idx + 1}. ${escapeAttr(row.player.name)}</span>
+          <span style="color:#d4a63a;">${row.votes} (${pct}%)</span>
+        </div>
+      `;
+    }).join('');
+
+    const votersEntries = Object.entries(votesMap);
+    const votersHtml = votersEntries.length > 0
+      ? `<details style="margin-top:8px;"><summary style="cursor:pointer; font-size:12px; font-weight:700; color:var(--text-secondary);">Кто проголосовал (${votersEntries.length})</summary><div class="bdo-admin-voters-list">${votersEntries.map(([uid, v]) => {
+          const pl = allSquad.find(x => String(x.id) === String(v.playerId));
+          const who = v.tgUsername ? `${escapeAttr(v.tgName || '')} (@${escapeAttr(v.tgUsername)})` : escapeAttr(v.tgName || ('ID ' + uid));
+          return `<div>• ${who} → <strong>${escapeAttr(pl ? pl.name : ('ID ' + v.playerId))}</strong></div>`;
+        }).join('')}</div></details>`
+      : '';
+
+    sumEl.innerHTML = `
+      <div class="sofa-field-label" style="margin-top:0;">Текущие результаты (всего голосов: ${total})</div>
+      ${rowsHtml}
+      ${votersHtml}
+    `;
+  }
+}
+
+async function saveBallonDorSettings() {
+  if (!isAdmin) return alert('Только админ может управлять голосованием.');
+  const enabled = Boolean(document.getElementById('bdo-admin-enabled')?.checked);
+  const title = (document.getElementById('bdo-admin-title')?.value || '').trim() || 'Золотой мяч ФК Яйц 2026';
+  const subtitle = (document.getElementById('bdo-admin-subtitle')?.value || '').trim();
+  const status = document.getElementById('bdo-admin-status')?.value === 'closed' ? 'closed' : 'open';
+  const hideResultsWhileOpen = Boolean(document.getElementById('bdo-admin-hide-results')?.checked);
+  const allowChangeVote = Boolean(document.getElementById('bdo-admin-allow-change')?.checked);
+  const nominees = Array.from(document.querySelectorAll('#bdo-admin-nominees-list input[type="checkbox"]:checked'))
+    .map(cb => String(cb.value))
+    .slice(0, BALLON_DOR_MAX_NOMINEES);
+
+  if (enabled && nominees.length < 2) {
+    return alert('Выберите хотя бы 2 номинантов (рекомендуется 8) перед включением голосования!');
+  }
+
+  ballonDorConfig = {
+    id: ballonDorConfig.id || String(Date.now()),
+    enabled,
+    title,
+    subtitle,
+    status,
+    hideResultsWhileOpen,
+    allowChangeVote,
+    nominees
+  };
+
+  try {
+    await persistAppSettingJson(BALLON_DOR_CONFIG_KEY, ballonDorConfig);
+    recordStaffAction('trophies');
+    syncBallonDorAdminForm();
+    renderBallonDorWidgets();
+    alert(enabled ? 'Настройки голосования за Золотой мяч сохранены и опубликованы!' : 'Настройки сохранены (голосование скрыто).');
+  } catch (e) {
+    alert('Ошибка сохранения: ' + (e.message || e));
+  }
+}
+
+async function resetBallonDorVotes() {
+  if (!isAdmin) return;
+  if (!confirm('Сбросить ВСЕ голоса за Золотой мяч? Это действие нельзя отменить.')) return;
+  ballonDorVotesStore = { pollId: String(Date.now()), votes: {} };
+  try {
+    await persistAppSettingJson(BALLON_DOR_VOTES_KEY, ballonDorVotesStore);
+    recordStaffAction('trophies');
+    syncBallonDorAdminForm();
+    renderBallonDorWidgets();
+    if (document.getElementById('ballon-dor-modal')?.classList.contains('active')) {
+      renderBallonDorModalBody();
+    }
+    alert('Все голоса сброшены.');
+  } catch (e) {
+    alert('Ошибка сброса: ' + (e.message || e));
+  }
+}
+
+/* ==========================================================================
    ССЫЛКИ И ШЕРИНГ (ИГРОКИ, МАТЧИ, МЕДИА-ПОСТЫ, НОВОСТИ)
    ========================================================================== */
 function getShareBaseUrl() {
@@ -7873,7 +8494,9 @@ function getDeepLinkParams() {
 
   const startParam = (window.Telegram?.WebApp?.initDataUnsafe?.start_param) || urlParams.get('tgWebAppStartParam') || '';
   if (startParam && !matchId && !playerId && !newsId && !tabId) {
-    if (startParam.startsWith('matchmedia_')) {
+    if (startParam === 'ballondor') {
+      tabId = 'ballondor';
+    } else if (startParam.startsWith('matchmedia_')) {
       const parts = startParam.slice(11).split('_');
       matchId = parts[0];
       mediaId = parts[1] || null;
@@ -7903,6 +8526,12 @@ function getDeepLinkParams() {
 async function handleDeepLinkOnLoad() {
   if (deepLinkHandled) return;
   const { matchId, playerId, mediaId, newsId, tabId, subtab, ptab } = getDeepLinkParams();
+
+  if (urlParams.get('ballondor') === '1' || tabId === 'ballondor') {
+    deepLinkHandled = true;
+    openBallonDorModal();
+    return;
+  }
 
   if (tabId && ['details', 'matches', 'squad', 'top', 'news', 'profile', 'subscriptions'].includes(tabId)) {
     switchMainTab(tabId);
@@ -8682,6 +9311,7 @@ function syncAdminCardsByPermissions() {
   cardDisplay('card-seasons-admin', canSeasons);
   cardDisplay('card-popup-news-admin', canPopup);
   cardDisplay('card-banner-admin', canPopup);
+  cardDisplay('card-ballon-dor-admin', canTrophies || canPopup);
   cardDisplay('card-roles-admin', canRoles);
   cardDisplay('card-all-accounts-admin', canRoles);
 

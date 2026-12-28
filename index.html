@@ -70,6 +70,8 @@
       <div id="tab-details" class="tab-content active">
         <!-- ИНТЕРАКТИВНЫЙ БАННЕР (главная вкладка Детали) -->
         <div id="interactive-banner-slot-details" class="interactive-banner-slot" style="display:none;"></div>
+        <!-- ВИДЖЕТ ГОЛОСОВАНИЯ ЗА ЗОЛОТОЙ МЯЧ -->
+        <div id="ballon-dor-widget-details" class="bdo-widget-slot" style="display:none;"></div>
         <div class="sofa-details-grid">
           <div class="sofa-col-main">
             <div class="sofa-block-header">
@@ -114,6 +116,8 @@
 
       <!-- ВКЛАДКА 4: ЛУЧШИЕ ИГРОКИ -->
       <div id="tab-top" class="tab-content">
+        <!-- ВИДЖЕТ ГОЛОСОВАНИЯ ЗА ЗОЛОТОЙ МЯЧ -->
+        <div id="ballon-dor-widget-top" class="bdo-widget-slot" style="display:none;"></div>
         <div class="sofa-block-header" style="align-items:center;">
           <span class="section-title">Лидеры команды</span>
           <select id="top-season-select" class="season-inline-select" onchange="onTopSeasonFilterChange(this.value)"></select>
@@ -615,6 +619,59 @@
 
           <button type="button" class="form-btn" onclick="saveInteractiveBannerSettings()">Сохранить и опубликовать</button>
           <button type="button" class="cancel-btn" style="margin-top:8px;" onclick="disableInteractiveBannerSettings()">Выключить и очистить</button>
+        </div>
+      </div>
+
+      <!-- 6.7. ГОЛОСОВАНИЕ ЗА ЗОЛОТОЙ МЯЧ -->
+      <div class="card" id="card-ballon-dor-admin">
+        <div class="card-accordion-header" onclick="toggleAccordion('card-ballon-dor-admin')">
+          <h4>🏆 Голосование за Золотой мяч</h4>
+          <div class="accordion-icon">▼</div>
+        </div>
+
+        <div class="card-body">
+          <div id="bdo-admin-status-banner" class="season-status-banner">Статус: выключено</div>
+
+          <label class="admin-remember-row" style="margin-bottom:10px;">
+            <input type="checkbox" id="bdo-admin-enabled">
+            <span>Показывать голосование на сайте и в Mini App</span>
+          </label>
+
+          <label class="sofa-field-label" for="bdo-admin-title">Название премии</label>
+          <input type="text" id="bdo-admin-title" placeholder="Золотой мяч ФК Яйц 2026">
+
+          <label class="sofa-field-label" for="bdo-admin-subtitle">Описание</label>
+          <input type="text" id="bdo-admin-subtitle" placeholder="Выберите лучшего игрока сезона среди 8 номинантов">
+
+          <label class="sofa-field-label" for="bdo-admin-status">Статус голосования</label>
+          <select id="bdo-admin-status">
+            <option value="open">Идёт голосование (открыто)</option>
+            <option value="closed">Завершено (показать итоги и победителя)</option>
+          </select>
+
+          <label class="admin-remember-row" style="margin:10px 0 6px;">
+            <input type="checkbox" id="bdo-admin-hide-results">
+            <span>Скрывать количество голосов до окончания голосования</span>
+          </label>
+
+          <label class="admin-remember-row" style="margin:0 0 12px;">
+            <input type="checkbox" id="bdo-admin-allow-change">
+            <span>Разрешить пользователям менять свой голос</span>
+          </label>
+
+          <div class="bdo-admin-nominees-head">
+            <span class="sofa-field-label" style="margin:0;">Номинанты (<span id="bdo-admin-nominees-count">0</span> / 8)</span>
+            <button type="button" class="bdo-admin-auto-btn" onclick="autoSelectTop8BallonDorNominees()">Авто Топ-8</button>
+          </div>
+          <div id="bdo-admin-nominees-list" class="bdo-admin-nominees-grid"></div>
+
+          <div class="sofa-two-inputs" style="margin-top:12px;">
+            <button type="button" class="form-btn" onclick="saveBallonDorSettings()">Сохранить настройки</button>
+            <button type="button" class="form-btn sofa-btn-secondary" onclick="openBallonDorModal()">Открыть окно</button>
+          </div>
+          <button type="button" class="cancel-btn" style="margin-top:8px;" onclick="resetBallonDorVotes()">Сбросить все голоса</button>
+
+          <div id="bdo-admin-votes-summary" class="bdo-admin-votes-summary"></div>
         </div>
       </div>
 
@@ -1312,6 +1369,28 @@
         <button class="modal-close-x" onclick="closeTopBinUserProfileModal()" aria-label="Закрыть">✕</button>
       </div>
       <div class="sofa-modal-body" id="tg-user-profile-body"></div>
+    </div>
+  </div>
+
+  <!-- МОДАЛЬНОЕ ОКНО ГОЛОСОВАНИЯ ЗА ЗОЛОТОЙ МЯЧ -->
+  <div id="ballon-dor-modal" class="match-modal" onclick="if(event.target===this) closeBallonDorModal()">
+    <div class="sofa-modal-dialog bdo-modal-dialog">
+      <div class="modal-top-bar">
+        <button class="back-btn" onclick="closeBallonDorModal()" aria-label="Назад">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
+        </button>
+        <div class="modal-bar-center">
+          <span class="modal-bar-league">Yaits Ballon d'Or</span>
+          <span class="modal-bar-sub" id="bdo-modal-top-sub">Голосование</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <button type="button" class="share-icon-btn" onclick="shareBallonDorLink()" title="Поделиться голосованием" aria-label="Поделиться">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+          </button>
+          <button class="modal-close-x" onclick="closeBallonDorModal()" aria-label="Закрыть">✕</button>
+        </div>
+      </div>
+      <div class="sofa-modal-body bdo-modal-body" id="bdo-modal-body"></div>
     </div>
   </div>
 
