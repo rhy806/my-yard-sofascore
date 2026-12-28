@@ -590,8 +590,14 @@ body.modal-open {
 
 .sofa-details-grid {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
+}
+
+.sofa-col-main,
+.sofa-col-side {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .sofa-top-grid {
@@ -3860,7 +3866,7 @@ button.cancel-btn {
   }
 
   .sofa-details-grid {
-    grid-template-columns: 1.25fr 1fr;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
     align-items: start;
   }
 
@@ -7104,6 +7110,9 @@ html.tg-fullscreen .bottom-nav {
    ========================================================================== */
 .key-players-card {
   padding: 16px 14px 12px !important;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .kp-title {
@@ -7117,6 +7126,8 @@ html.tg-fullscreen .bottom-nav {
   display: flex;
   align-items: center;
   gap: 8px;
+  max-width: 100%;
+  min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
   padding-bottom: 2px;
