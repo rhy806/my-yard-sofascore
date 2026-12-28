@@ -5976,19 +5976,44 @@ html.has-liquid-nav .bottom-nav .nav-item.scrub-hover svg {
 }
 
 
-/* TELEGRAM MINI APP FULLSCREEN MODE (BOT API 8.0+) */
+/* TELEGRAM MINI APP FULLSCREEN MODE (BOT API 8.0+) + MOBILE SAFE AREAS */
 html.tg-fullscreen .sofa-topbar {
-  padding-top: calc(var(--tg-safe-area-inset-top, env(safe-area-inset-top, 0px)) + var(--tg-content-safe-area-inset-top, 0px));
+  padding-top: var(--tg-top-inset, calc(var(--tg-safe-area-inset-top, env(safe-area-inset-top, 0px)) + var(--tg-content-safe-area-inset-top, 0px)));
 }
 
 html.tg-fullscreen .modal-top-bar,
 html.tg-fullscreen .pp-top-nav,
-html.tg-fullscreen .mp-topbar {
-  padding-top: calc(10px + var(--tg-safe-area-inset-top, env(safe-area-inset-top, 0px)) + var(--tg-content-safe-area-inset-top, 0px));
+html.tg-fullscreen .mp-topbar,
+html.tg-fullscreen .mp-sheet-handle {
+  padding-top: calc(10px + var(--tg-top-inset, calc(var(--tg-safe-area-inset-top, env(safe-area-inset-top, 0px)) + var(--tg-content-safe-area-inset-top, 0px))));
+}
+
+html.tg-fullscreen #entry-popup-modal.active,
+html.tg-fullscreen #entry-popup-modal.closing {
+  padding-top: calc(20px + var(--tg-top-inset, calc(var(--tg-safe-area-inset-top, env(safe-area-inset-top, 0px)) + var(--tg-content-safe-area-inset-top, 0px))));
+  padding-bottom: calc(20px + var(--tg-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+}
+
+html.tg-fullscreen .mp-switcher-bar {
+  padding-bottom: calc(10px + var(--tg-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+}
+
+html.tg-fullscreen .mp-breakdown-content {
+  padding-bottom: calc(18px + var(--tg-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
 }
 
 html.tg-fullscreen .bottom-nav {
   bottom: calc(12px + var(--tg-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+}
+
+@media (max-width: 720px) {
+  .mp-sheet-handle {
+    padding-top: calc(10px + var(--tg-top-inset, env(safe-area-inset-top, 0px)));
+  }
+
+  .mp-switcher-bar {
+    padding-bottom: calc(10px + var(--tg-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)));
+  }
 }
 
 .admin-account-row {

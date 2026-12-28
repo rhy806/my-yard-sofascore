@@ -25,11 +25,31 @@ function syncTelegramSafeAreas() {
   const root = document.documentElement;
   const sa = webApp.safeAreaInset || {};
   const csa = webApp.contentSafeAreaInset || {};
-  if (typeof sa.top === 'number') root.style.setProperty('--tg-safe-area-inset-top', sa.top + 'px');
-  if (typeof sa.bottom === 'number') root.style.setProperty('--tg-safe-area-inset-bottom', sa.bottom + 'px');
-  if (typeof csa.top === 'number') root.style.setProperty('--tg-content-safe-area-inset-top', csa.top + 'px');
-  if (typeof csa.bottom === 'number') root.style.setProperty('--tg-content-safe-area-inset-bottom', csa.bottom + 'px');
-  root.classList.toggle('tg-fullscreen', Boolean(webApp.isFullscreen));
+  const saTop = typeof sa.top === 'number' ? sa.top : 0;
+  const saBottom = typeof sa.bottom === 'number' ? sa.bottom : 0;
+  const csaTop = typeof csa.top === 'number' ? csa.top : 0;
+  const csaBottom = typeof csa.bottom === 'number' ? csa.bottom : 0;
+  const isFs = Boolean(webApp.isFullscreen);
+
+  root.style.setProperty('--tg-safe-area-inset-top', saTop + 'px');
+  root.style.setProperty('--tg-safe-area-inset-bottom', saBottom + 'px');
+  root.style.setProperty('--tg-content-safe-area-inset-top', csaTop + 'px');
+  root.style.setProperty('--tg-content-safe-area-inset-bottom', csaBottom + 'px');
+
+  const totalTop = saTop + csaTop;
+  if (isFs) {
+    root.style.setProperty(
+      '--tg-top-inset',
+      totalTop > 0 ? (totalTop + 'px') : 'calc(env(safe-area-inset-top, 44px) + 48px)'
+    );
+  } else {
+    root.style.setProperty(
+      '--tg-top-inset',
+      totalTop > 0 ? (totalTop + 'px') : 'env(safe-area-inset-top, 0px)'
+    );
+  }
+
+  root.classList.toggle('tg-fullscreen', isFs);
 }
 
 function syncTelegramChromeColors(themeName) {
@@ -60,10 +80,13 @@ try {
     tg.disableVerticalSwipes();
   }
   syncTelegramSafeAreas();
+  setTimeout(syncTelegramSafeAreas, 150);
+  setTimeout(syncTelegramSafeAreas, 500);
   if (typeof tg.onEvent === 'function') {
     tg.onEvent('fullscreenChanged', syncTelegramSafeAreas);
     tg.onEvent('safeAreaChanged', syncTelegramSafeAreas);
     tg.onEvent('contentSafeAreaChanged', syncTelegramSafeAreas);
+    tg.onEvent('viewportChanged', syncTelegramSafeAreas);
   }
 } catch (e) {}
 
