@@ -674,6 +674,71 @@ function getPlayerClubAssignment(playerId) {
   return 'main';
 }
 
+function doesPlayerCountFriendlies(player) {
+  if (!player || player.id === undefined || player.id === null) return false;
+  // Во втором составе (только ФК Яйц 2) товарищеские матчи учитываются в статистике.
+  // Как только игрока переводят в 1-й состав ('main' или 'both') — ТМ сразу перестают засчитываться.
+  return getPlayerClubAssignment(player.id) === 'second';
+}
+
+function getPlayerFriendlyMatchesDelta(player, seasonFilter = null) {
+  const res = { mp: 0, gls: 0, ast: 0, sv: 0, def: 0, ratSum: 0, ratCnt: 0, bySeason: {} };
+  if (!player || !player.name || !Array.isArray(allMatches)) return res;
+
+  allMatches.forEach(m => {
+    if (m.status !== 'friendly') return;
+    const matchSeason = String(m.season || ((m.match_date || '').match(/\d{4}/)?.[0]) || '2026');
+    if (seasonFilter && seasonFilter !== 'all' && matchSeason !== String(seasonFilter)) return;
+
+    let foundPl = null;
+    for (const tNum of [1, 2]) {
+      const lineup = normalizeLineupChanges(getParsedLineupForMatch(m, tNum));
+      const xi = lineup.startingXI || [];
+      let pl = xi.find(p => isSamePlayerName(p.name, player.name));
+      if (!pl && Array.isArray(lineup.changes)) {
+        for (const ch of lineup.changes) {
+          const hit = (ch?.players || []).find(p => isSamePlayerName(p.name, player.name));
+          if (hit) { pl = hit; break; }
+        }
+      }
+      if (pl) { foundPl = pl; break; }
+    }
+    if (!foundPl) return;
+
+    const g = Number(foundPl.stats?.goals || 0);
+    const a = Number(foundPl.stats?.assists || 0);
+    const sv = Number(foundPl.stats?.saves || 0);
+    const df = Number(foundPl.stats?.defsaves || foundPl.stats?.tackles || 0);
+    const r = (foundPl.rating !== undefined && foundPl.rating !== null) ? parseFloat(foundPl.rating) : 6.0;
+
+    res.mp += 1;
+    res.gls += g;
+    res.ast += a;
+    res.sv += sv;
+    res.def += df;
+    if (!isNaN(r) && r > 0) {
+      res.ratSum += r;
+      res.ratCnt += 1;
+    }
+
+    if (!res.bySeason[matchSeason]) {
+      res.bySeason[matchSeason] = { mp: 0, gls: 0, ast: 0, sv: 0, def: 0, ratSum: 0, ratCnt: 0 };
+    }
+    const sb = res.bySeason[matchSeason];
+    sb.mp += 1;
+    sb.gls += g;
+    sb.ast += a;
+    sb.sv += sv;
+    sb.def += df;
+    if (!isNaN(r) && r > 0) {
+      sb.ratSum += r;
+      sb.ratCnt += 1;
+    }
+  });
+
+  return res;
+}
+
 function getSquadForClub(clubKey = currentClubKey) {
   return allSquad.filter(p => {
     const team = getPlayerClubAssignment(p.id);
@@ -737,6 +802,11 @@ async function savePlayerTeamAssignment(playerId, teamKey) {
   try {
     await persistAppSettingJson(SQUAD_TEAMS_SETTING_KEY, squadTeamsMap);
   } catch (e) {}
+  updateClubHeaderUI();
+  renderSquadView();
+  renderTopPlayers();
+  renderTeamStats();
+  renderKeyPlayersWidget();
 }
 
 function updateClubHeaderUI() {
@@ -1042,38 +1112,57 @@ async function deleteSeasonByName(name) {
 }
 
 function getPlayerSeasonSummary(player, seasonFilter = null) {
-  if (!player || !player.career) return null;
+  if (!player) return null;
   let careerArr = [];
-  try {
-    careerArr = typeof player.career === 'string' ? JSON.parse(player.career) : player.career;
-  } catch (e) { careerArr = []; }
-  if (!Array.isArray(careerArr) || careerArr.length === 0) return null;
+  if (player.career) {
+    try {
+      careerArr = typeof player.career === 'string' ? JSON.parse(player.career) : player.career;
+    } catch (e) { careerArr = []; }
+  }
+  if (!Array.isArray(careerArr)) careerArr = [];
 
   const targetSeason = seasonFilter || getActiveSeasonName();
   const filtered = (targetSeason === 'all')
     ? careerArr
     : careerArr.filter(c => String(c.season || '2026') === String(targetSeason));
 
-  if (filtered.length === 0) return null;
-
-  let mp = 0, gls = 0, ast = 0, sv = 0, ratSum = 0, ratCnt = 0;
+  let mp = 0, gls = 0, ast = 0, sv = 0, ratWeightedSum = 0, ratWeightCnt = 0;
   filtered.forEach(c => {
-    mp += parseInt(c.mp || 0, 10);
+    const cMp = parseInt(c.mp || 0, 10);
+    mp += cMp;
     gls += parseInt(c.gls || 0, 10);
     ast += parseInt(c.ast || 0, 10);
     sv += parseInt(c.sv || 0, 10);
     const r = parseFloat(c.asr || 0);
     if (r > 0) {
-      ratSum += r;
-      ratCnt++;
+      const w = cMp > 0 ? cMp : 1;
+      ratWeightedSum += r * w;
+      ratWeightCnt += w;
     }
   });
+
+  // Для игроков 2-го состава динамически включаем товарищеские матчи;
+  // при переводе в 1-й состав они мгновенно перестают учитываться.
+  if (doesPlayerCountFriendlies(player)) {
+    const fr = getPlayerFriendlyMatchesDelta(player, targetSeason);
+    if (fr.mp > 0) {
+      mp += fr.mp;
+      gls += fr.gls;
+      ast += fr.ast;
+      sv += fr.sv;
+      ratWeightedSum += fr.ratSum;
+      ratWeightCnt += fr.ratCnt;
+    }
+  }
+
+  if (mp === 0 && gls === 0 && ast === 0 && sv === 0 && ratWeightCnt === 0) return null;
+
   return {
     mp,
     gls,
     ast,
     sv,
-    avgRating: ratCnt > 0 ? (ratSum / ratCnt) : null
+    avgRating: ratWeightCnt > 0 ? (ratWeightedSum / ratWeightCnt) : null
   };
 }
 
@@ -2183,9 +2272,10 @@ function renderKeyPlayersWidget() {
   const container = document.getElementById('key-players-widget');
   if (!container) return;
 
-  // Строго без учёта товарищеских матчей
+  // Для ФК Яйц 2 учитываем товарищеские матчи, для основного состава — только официальные
+  const includeFriendlies = currentClubKey === 'second';
   const officialWithLineups = getMatchesForClub(currentClubKey)
-    .filter(m => m.status === 'finished')
+    .filter(m => m.status === 'finished' || (includeFriendlies && m.status === 'friendly'))
     .map(m => ({ match: m, lineup: getOurLineupForKeyPlayers(m, currentClubKey) }))
     .filter(item => item.lineup && item.lineup.startingXI && item.lineup.startingXI.length > 0);
 
@@ -2388,7 +2478,7 @@ function renderKeyPlayersWidget() {
         <span>TopBin</span>
       </div>
     </div>
-    <div class="kp-footer-note">Без учета товарищеских матчей</div>
+    <div class="kp-footer-note">${includeFriendlies ? 'С учетом товарищеских матчей' : 'Без учета товарищеских матчей'}</div>
   `;
 }
 
@@ -2396,7 +2486,10 @@ function renderTeamStats() {
   const container = document.getElementById('team-stats-widget');
   if (!container) return;
 
-  const finishedMatches = getMatchesForClub(currentClubKey).filter(m => m.status === 'finished');
+  const includeFriendlies = currentClubKey === 'second';
+  const finishedMatches = getMatchesForClub(currentClubKey).filter(
+    m => m.status === 'finished' || (includeFriendlies && m.status === 'friendly')
+  );
   if (finishedMatches.length === 0) {
     container.innerHTML = `<div class="sofa-empty-inline">Статистика появится после первых завершенных матчей</div>`;
     return;
@@ -2482,8 +2575,9 @@ function getPlayerDefensiveActions(player, seasonFilter = null) {
   if (!player || !player.name) return 0;
   const targetSeason = seasonFilter || selectedTopSeason || getActiveSeasonName();
 
+  const countFriendlies = doesPlayerCountFriendlies(player);
   allMatches.forEach(m => {
-    if (m.status !== 'finished') return;
+    if (m.status !== 'finished' && !(countFriendlies && m.status === 'friendly')) return;
     const matchSeason = m.season || ((m.match_date || '').match(/\d{4}/)?.[0]) || '2026';
     if (targetSeason !== 'all' && String(matchSeason) !== String(targetSeason)) return;
 
@@ -3407,12 +3501,13 @@ function openMatchPlayerBreakdownModal(teamNum, playerIdx, phaseIdx = 0, swipeDi
   const posLabel = squadP ? getPlayerPositionsString(squadP) : (p.isGk ? 'GK' : 'Игрок');
   const scoreFormatted = match.score ? match.score.replace(':', ' - ') : 'VS';
 
+  const mpPhotoUrl = squadP?.photo_url || p.photo_url || '';
   const contentEl = document.getElementById('mp-breakdown-content');
   if (contentEl) {
     contentEl.innerHTML = `
       <div class="mp-header-top mp-anim-block" style="--d:0;">
         <div class="mp-player-main">
-          <div class="mp-avatar">${renderAvatarInner(squadP?.photo_url || p.photo_url, p.num || '•')}</div>
+          <div class="mp-avatar" ${mpPhotoUrl ? `style="cursor:pointer;" title="Открыть фото" onclick="window.openLightbox('${escapeAttr(mpPhotoUrl)}', false)"` : ''}>${renderAvatarInner(mpPhotoUrl, p.num || '•')}</div>
           <div style="min-width:0;">
             <div class="mp-name-line">
               <span class="mp-name">${displayName}</span>
@@ -3533,6 +3628,15 @@ function openPlayerProfile(player) {
   if (avatar) {
     avatar.style.backgroundImage = 'none';
     avatar.innerHTML = renderAvatarInner(player.photo_url, player.number || '⚽');
+    if (player.photo_url) {
+      avatar.style.cursor = 'pointer';
+      avatar.title = 'Открыть фото';
+      avatar.onclick = () => window.openLightbox(player.photo_url, false);
+    } else {
+      avatar.style.cursor = '';
+      avatar.title = '';
+      avatar.onclick = null;
+    }
   }
 
   const allPos = getPlayerPositionsString(player) || player.position || 'FW';
@@ -4210,11 +4314,45 @@ function renderPlayerCareer(player) {
       careerData = typeof player.career === 'string' ? JSON.parse(player.career) : player.career;
     } catch (e) { careerData = []; }
   }
+  if (!Array.isArray(careerData)) careerData = [];
 
-  if (!Array.isArray(careerData) || careerData.length === 0) {
+  // Если игрок во втором составе — динамически добавляем товарищеские матчи в его карьерные строки
+  const includeFriendlies = doesPlayerCountFriendlies(player);
+  let displayCareer = careerData.map(c => ({ ...c, _orig: c }));
+  if (includeFriendlies) {
+    const fr = getPlayerFriendlyMatchesDelta(player, 'all');
+    Object.entries(fr.bySeason).forEach(([seasonKey, sb]) => {
+      const existing = displayCareer.find(c => String(c.season || '2026') === String(seasonKey));
+      if (existing) {
+        const baseMp = parseInt(existing.mp || 0, 10);
+        const baseRat = parseFloat(existing.asr || 0);
+        const totalMp = baseMp + sb.mp;
+        const wSum = (baseRat > 0 ? baseRat * (baseMp > 0 ? baseMp : 1) : 0) + sb.ratSum;
+        const wCnt = (baseRat > 0 ? (baseMp > 0 ? baseMp : 1) : 0) + sb.ratCnt;
+        existing.mp = totalMp;
+        existing.gls = parseInt(existing.gls || 0, 10) + sb.gls;
+        existing.ast = parseInt(existing.ast || 0, 10) + sb.ast;
+        existing.sv = parseInt(existing.sv || 0, 10) + sb.sv;
+        existing.asr = wCnt > 0 ? (wSum / wCnt).toFixed(2) : (existing.asr || '6.0');
+      } else {
+        displayCareer.unshift({
+          season: seasonKey,
+          team: 'ФК Яйц 2',
+          mp: sb.mp,
+          gls: sb.gls,
+          ast: sb.ast,
+          sv: sb.sv,
+          asr: sb.ratCnt > 0 ? (sb.ratSum / sb.ratCnt).toFixed(2) : '6.0',
+          _orig: null
+        });
+      }
+    });
+  }
+
+  if (displayCareer.length === 0) {
     tbody.innerHTML = '<tr><td colspan="7" style="color:var(--hint); text-align:center; padding:18px;">Данные о карьере пока отсутствуют</td></tr>';
   } else {
-    careerData.forEach(c => {
+    displayCareer.forEach(c => {
       const ratingValue = c.asr || '6.0';
       const bgColor = getRatingColor(ratingValue);
 
@@ -4226,16 +4364,16 @@ function renderPlayerCareer(player) {
         : '';
       tr.innerHTML = `
         <td class="left-align" style="font-weight:700;">${sName}${statusDot}</td>
-        <td class="left-align">${c.team || 'ФК Яйц'}</td>
+        <td class="left-align">${c.team || (includeFriendlies ? 'ФК Яйц 2' : 'ФК Яйц')}</td>
         <td>${c.mp || 0}</td>
         <td>${c.gls || 0}</td>
         <td>${c.ast || 0}</td>
         <td>${c.sv || 0}</td>
         <td><span class="career-asr" style="background-color: ${bgColor}; color: #fff;">${ratingValue}</span></td>
       `;
-      if (isAdmin) {
+      if (isAdmin && c._orig) {
         tr.style.cursor = 'pointer';
-        tr.onclick = () => openCareerEditModal(c);
+        tr.onclick = () => openCareerEditModal(c._orig);
       }
       tbody.appendChild(tr);
     });
@@ -6436,6 +6574,7 @@ window.fetchNewsPosts = async function() {
 };
 
 window.openLightbox = function(src, isVideo) {
+  if (!src) return;
   let modal = document.getElementById('fullscreen-lightbox');
   if (!modal) {
     modal = document.createElement('div');
@@ -6443,6 +6582,7 @@ window.openLightbox = function(src, isVideo) {
     modal.onclick = () => { modal.style.display = 'none'; };
     document.body.appendChild(modal);
   }
+  modal.style.zIndex = Math.max(99999, (++modalZCounter) + 10);
   modal.innerHTML = isVideo
     ? `<video src="${src}" controls autoplay></video>`
     : `<img src="${src}">`;
@@ -7461,8 +7601,8 @@ function renderPlayerLast12Months(player) {
     }
 
     if (playedEntry) {
-      // Товарищеские матчи отображаются плиткой, но НЕ влияют на статистику
-      if (!isFriendly) {
+      // Для игроков 2-го состава ТМ учитываются в статистике, для 1-го состава — нет
+      if (!isFriendly || doesPlayerCountFriendlies(player)) {
         ratingSum += playedEntry.rating;
         ratingCount++;
         totalGoals += playedEntry.goals;
@@ -7608,7 +7748,7 @@ function renderPlayerLast12Months(player) {
       <div class="pp-last12-legend">
         <div class="pp-l12-legend-item"><span class="pp-l12-legend-mark" style="color:#f87171;">+</span><span>Матчи, пропущенные из-за травмы</span></div>
         <div class="pp-l12-legend-item"><span class="pp-l12-legend-mark" style="color:#f87171;">⊘</span><span>Матчи, пропущенные / дисквалификация</span></div>
-        <div class="pp-l12-legend-item"><span class="pp-l12-legend-friendly" aria-hidden="true"></span><span>Товарищеский матч (не учитывается в статистике)</span></div>
+        <div class="pp-l12-legend-item"><span class="pp-l12-legend-friendly" aria-hidden="true"></span><span>${doesPlayerCountFriendlies(player) ? 'Товарищеский матч (учитывается во 2-м составе)' : 'Товарищеский матч (не учитывается в статистике)'}</span></div>
       </div>
     </div>
   `;
@@ -7659,7 +7799,8 @@ function renderPlayerPositionsMap(player) {
   const counts = {};
   let matchAppearances = 0;
 
-  allMatches.filter(m => m.status === 'finished').forEach(match => {
+  const includeFriendliesPos = doesPlayerCountFriendlies(player);
+  allMatches.filter(m => m.status === 'finished' || (includeFriendliesPos && m.status === 'friendly')).forEach(match => {
     for (const tNum of [1, 2]) {
       const lineup = normalizeLineupChanges(getParsedLineupForMatch(match, tNum));
       const phases = [lineup.startingXI || []];
@@ -7823,9 +7964,13 @@ function showEntryPopupModal(cfg, isPreview = false) {
   if (imgWrap && imgEl) {
     if (cfg.image) {
       imgEl.src = cfg.image;
+      imgEl.style.cursor = 'pointer';
+      imgEl.onclick = () => window.openLightbox(cfg.image, false);
       imgWrap.style.display = 'block';
     } else {
       imgEl.src = '';
+      imgEl.style.cursor = '';
+      imgEl.onclick = null;
       imgWrap.style.display = 'none';
     }
   }
@@ -9380,7 +9525,7 @@ async function renderUserProfileTab() {
     container.innerHTML = `
       <div class="user-profile-card">
         <div class="user-tg-header">
-          <div class="user-tg-avatar">
+          <div class="user-tg-avatar" ${tgUser.photo_url ? `style="cursor:pointer;" title="Открыть фото" onclick="window.openLightbox('${escapeAttr(tgUser.photo_url)}', false)"` : ''}>
             ${tgUser.photo_url ? `<img src="${escapeAttr(tgUser.photo_url)}" alt="">` : `<span>${initials}</span>`}
           </div>
           <div style="min-width:0; flex:1;">
@@ -9801,7 +9946,7 @@ async function openTopBinUserProfileModal(tgUserId, userName, username, photoUrl
     body.innerHTML = `
       <div class="user-profile-card" style="margin-bottom:12px;">
         <div class="user-tg-header">
-          <div class="user-tg-avatar">
+          <div class="user-tg-avatar" ${photoUrl ? `style="cursor:pointer;" title="Открыть фото" onclick="window.openLightbox('${escapeAttr(photoUrl)}', false)"` : ''}>
             ${photoUrl ? `<img src="${escapeAttr(photoUrl)}" alt="">` : `<span>${initials}</span>`}
           </div>
           <div style="min-width:0; flex:1;">
