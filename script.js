@@ -621,11 +621,179 @@ function getTeamAbbr(teamName) {
   return cleaned.slice(0, 2).toUpperCase() || 'ФК';
 }
 
+const SQUAD_TEAMS_SETTING_KEY = 'squad_teams_map';
+const SQUAD_TEAMS_CACHE_KEY = 'topbin_cache_squad_teams_map';
+const CLUB_CONFIG = {
+  main:   { key: 'main',   name: 'ФК Яйц' },
+  second: { key: 'second', name: 'ФК Яйц 2' }
+};
+let currentClubKey = 'main';
+let squadTeamsMap = {}; // { "<playerId>": "main" | "second" | "both" }
+let squadTeamsMapLoaded = false;
+let squadTeamsMapPromise = null;
+
+function hydrateSquadTeamsMapFromCache() {
+  try {
+    const raw = localStorage.getItem(SQUAD_TEAMS_CACHE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      squadTeamsMap = parsed;
+      squadTeamsMapLoaded = true;
+      return true;
+    }
+  } catch (e) {}
+  return false;
+}
+
+function isSecondTeamName(teamName) {
+  if (!teamName) return false;
+  const lower = String(teamName).toLowerCase();
+  return lower.includes('яйц') && /\b2\b|яйц\s*-?\s*2/.test(lower);
+}
+
+function isMainTeamName(teamName) {
+  if (!teamName) return false;
+  const lower = String(teamName).toLowerCase();
+  return (lower.includes('яйц') || lower.includes('topbin')) && !isSecondTeamName(lower);
+}
+
+function isTeamMatchingClub(teamName, clubKey = currentClubKey) {
+  return clubKey === 'second' ? isSecondTeamName(teamName) : isMainTeamName(teamName);
+}
+
 function isOurTeam(teamName) {
   if (!teamName) return false;
   const lower = teamName.toLowerCase();
   return lower.includes('яйц') || lower.includes('topbin');
 }
+
+function getPlayerClubAssignment(playerId) {
+  const val = squadTeamsMap[String(playerId)];
+  if (val === 'second' || val === 'both' || val === 'main') return val;
+  return 'main';
+}
+
+function getSquadForClub(clubKey = currentClubKey) {
+  return allSquad.filter(p => {
+    const team = getPlayerClubAssignment(p.id);
+    if (clubKey === 'second') return team === 'second' || team === 'both';
+    return team === 'main' || team === 'both';
+  });
+}
+
+function getMatchesForClub(clubKey = currentClubKey) {
+  if (clubKey === 'second') {
+    return allMatches.filter(m => isSecondTeamName(m.team1) || isSecondTeamName(m.team2));
+  }
+  return allMatches.filter(m => {
+    if (isMainTeamName(m.team1) || isMainTeamName(m.team2)) return true;
+    // Оставляем старые/нестандартные матчи в основной команде, если это не матч исключительно ФК Яйц 2
+    return !isSecondTeamName(m.team1) && !isSecondTeamName(m.team2);
+  });
+}
+
+function getSquadForAdminMatchCreation() {
+  if (typeof isFullSuperAdmin === 'function' && isFullSuperAdmin()) {
+    return allSquad;
+  }
+  return getSquadForClub('main');
+}
+
+async function loadSquadTeamsMap() {
+  if (squadTeamsMapPromise) return squadTeamsMapPromise;
+  squadTeamsMapPromise = (async () => {
+    try {
+      const { data } = await _supabase.from('app_settings').select('value').eq('key', SQUAD_TEAMS_SETTING_KEY);
+      if (Array.isArray(data) && data.length > 0 && data[0].value) {
+        const parsed = JSON.parse(data[0].value);
+        if (parsed && typeof parsed === 'object') {
+          squadTeamsMap = parsed;
+          try { localStorage.setItem(SQUAD_TEAMS_CACHE_KEY, data[0].value); } catch (e) {}
+        }
+      }
+    } catch (e) {}
+    squadTeamsMapLoaded = true;
+    squadTeamsMapPromise = null;
+    updateClubHeaderUI();
+    renderSquadView();
+    renderTopPlayers();
+    if (typeof populateMvpSelect === 'function') populateMvpSelect();
+    if (typeof populateBenchPlayerSelect === 'function') populateBenchPlayerSelect();
+    if (typeof populateAbsencePlayerSelect === 'function') populateAbsencePlayerSelect();
+    if (typeof populateSquadDatalist === 'function') populateSquadDatalist();
+    if (document.getElementById('match_status')?.value === 'upcoming_roster' && typeof renderAdminRoster === 'function') {
+      renderAdminRoster();
+    }
+  })();
+  return squadTeamsMapPromise;
+}
+
+async function savePlayerTeamAssignment(playerId, teamKey) {
+  if (!playerId) return;
+  const valid = (teamKey === 'second' || teamKey === 'both') ? teamKey : 'main';
+  squadTeamsMap[String(playerId)] = valid;
+  try { localStorage.setItem(SQUAD_TEAMS_CACHE_KEY, JSON.stringify(squadTeamsMap)); } catch (e) {}
+  try {
+    await persistAppSettingJson(SQUAD_TEAMS_SETTING_KEY, squadTeamsMap);
+  } catch (e) {}
+}
+
+function updateClubHeaderUI() {
+  const cfg = CLUB_CONFIG[currentClubKey] || CLUB_CONFIG.main;
+  const nameEl = document.getElementById('header-club-name');
+  if (nameEl) nameEl.textContent = cfg.name;
+
+  if (squadTeamsMapLoaded) {
+    const clubSquad = getSquadForClub(currentClubKey);
+    const countEl = document.getElementById('header-squad-count');
+    if (countEl) {
+      countEl.textContent = `${clubSquad.length} ${pluralizeRu(clubSquad.length, 'игрок', 'игрока', 'игроков')}`;
+    }
+  }
+
+  document.getElementById('club-opt-main')?.classList.toggle('active', currentClubKey === 'main');
+  document.getElementById('club-opt-second')?.classList.toggle('active', currentClubKey === 'second');
+}
+
+function switchClub(clubKey, openDetailsTab = false) {
+  const next = clubKey === 'second' ? 'second' : 'main';
+  currentClubKey = next;
+  updateClubHeaderUI();
+  renderUpcomingWidget();
+  renderTeamFormWidget();
+  renderTeamStats();
+  renderKeyPlayersWidget();
+  renderMatchesList();
+  renderSquadView();
+  renderTopPlayers();
+
+  if (openDetailsTab) {
+    closeAllModals();
+    const firstTabBtn = document.querySelector('.team-header .top-tab-btn');
+    switchMainTab('details', firstTabBtn);
+  }
+}
+
+function toggleClubSecretMenu(ev) {
+  if (ev) ev.stopPropagation();
+  const menu = document.getElementById('club-secret-menu');
+  if (!menu) return;
+  menu.classList.toggle('open');
+}
+
+function selectClubFromMenu(clubKey) {
+  const menu = document.getElementById('club-secret-menu');
+  if (menu) menu.classList.remove('open');
+  switchClub(clubKey);
+}
+
+document.addEventListener('click', (e) => {
+  const menu = document.getElementById('club-secret-menu');
+  if (menu && menu.classList.contains('open') && !e.target.closest('.club-secret-wrap')) {
+    menu.classList.remove('open');
+  }
+});
 
 function isSamePlayerName(nameA, nameB) {
   if (!nameA || !nameB) return false;
@@ -1030,7 +1198,7 @@ function populateMvpSelect(selectedName = null) {
   const currentVal = selectedName !== null ? selectedName : sel.value;
 
   let optionsHtml = '<option value="">-- Не выбран --</option>';
-  allSquad.forEach(p => {
+  getSquadForAdminMatchCreation().forEach(p => {
     optionsHtml += `<option value="${escapeAttr(p.name)}">${p.name}${p.number ? ' (#' + p.number + ')' : ''}</option>`;
   });
   sel.innerHTML = optionsHtml;
@@ -1313,7 +1481,10 @@ function switchMainTab(tabId, btn) {
 
   requestAnimationFrame(() => updateLiquidNavPill(false));
   if (tabId === 'top') renderTopPlayers();
-  if (tabId === 'details') renderTeamStats();
+  if (tabId === 'details') {
+    renderTeamStats();
+    renderKeyPlayersWidget();
+  }
   if (tabId === 'subscriptions') renderSubscriptionsList();
   if (tabId === 'news' && typeof window.fetchNewsPosts === 'function') window.fetchNewsPosts();
   if (tabId === 'profile' && typeof renderUserProfileTab === 'function') renderUserProfileTab();
@@ -1394,13 +1565,16 @@ async function loadSquad() {
   if (!error && Array.isArray(data)) {
     try { localStorage.setItem('topbin_cache_squad', JSON.stringify(data)); } catch (e) {}
   }
-  const countEl = document.getElementById('header-squad-count');
-  if (countEl) countEl.innerText = `${allSquad.length} ${pluralizeRu(allSquad.length, 'игрок', 'игрока', 'игроков')}`;
+  if (!squadTeamsMapLoaded) {
+    await loadSquadTeamsMap();
+  }
+  updateClubHeaderUI();
 
   renderSquadView();
   renderAdminSquadList();
   renderTopPlayers();
   renderTeamStats();
+  renderKeyPlayersWidget();
   renderSubscriptionsList();
   populateAbsencePlayerSelect();
   populateBenchPlayerSelect();
@@ -1445,8 +1619,11 @@ function toggleSquadPlayerStar(playerId, btn, event) {
 function renderSquadView(animateList = false) {
   const container = document.getElementById('squad-list-container');
   if (!container) return;
-  if (allSquad.length === 0) {
-    container.innerHTML = '<div class="empty-card-placeholder">Состав пока не заполнен</div>';
+  const clubSquad = getSquadForClub(currentClubKey);
+  updateClubHeaderUI();
+  if (clubSquad.length === 0) {
+    const clubName = (CLUB_CONFIG[currentClubKey] || CLUB_CONFIG.main).name;
+    container.innerHTML = `<div class="empty-card-placeholder">Состав ${clubName} пока не заполнен (назначьте команду игрокам в админке)</div>`;
     return;
   }
 
@@ -1472,7 +1649,7 @@ function renderSquadView(animateList = false) {
     'GK': { title: 'Вратари', players: [] }
   };
 
-  allSquad.forEach(p => {
+  clubSquad.forEach(p => {
     const conf = POSITIONS_CONFIG[p.position] || { category: 'MF', code: p.position || 'FW' };
     if (groups[conf.category]) groups[conf.category].players.push(p);
     else groups['MF'].players.push(p);
@@ -1564,6 +1741,7 @@ async function loadMatches() {
   renderUpcomingWidget();
   renderTeamFormWidget();
   renderTeamStats();
+  renderKeyPlayersWidget();
   renderTopPlayers();
   if (isAdmin) renderAdminMatchesList();
 }
@@ -1574,12 +1752,12 @@ function parseMatchScores(scoreStr) {
   return [parseInt(nums[0], 10), parseInt(nums[1], 10)];
 }
 
-function getOurMatchOutcome(match) {
+function getOurMatchOutcome(match, clubKey = currentClubKey) {
   const parsed = parseMatchScores(match.score);
   if (!parsed) return null;
   const [s1, s2] = parsed;
-  const t1Ours = isOurTeam(match.team1);
-  const t2Ours = !t1Ours && isOurTeam(match.team2);
+  const t1Ours = isTeamMatchingClub(match.team1, clubKey);
+  const t2Ours = !t1Ours && isTeamMatchingClub(match.team2, clubKey);
   const ourS = t2Ours ? s2 : s1;
   const oppS = t2Ours ? s1 : s2;
   let code = 'D', cls = 'draw', ruLabel = 'Н';
@@ -1591,13 +1769,14 @@ function getOurMatchOutcome(match) {
 function renderMatchesList() {
   const container = document.getElementById('matches-list');
   if (!container) return;
-  if (allMatches.length === 0) {
+  const clubMatches = getMatchesForClub(currentClubKey);
+  if (clubMatches.length === 0) {
     container.innerHTML = '<div class="sofa-empty-inline" style="padding:24px;">Матчей пока нет</div>';
     return;
   }
 
   let html = '';
-  allMatches.forEach(m => {
+  clubMatches.forEach(m => {
     const isUpcoming = m.status && m.status.startsWith('upcoming');
     const parsed = !isUpcoming ? parseMatchScores(m.score) : null;
     const s1 = parsed ? parsed[0] : '';
@@ -1704,12 +1883,208 @@ function renderMatchesList() {
   });
 
   container.innerHTML = html;
+  renderMatchesCalendar();
+}
+
+const RU_MONTH_FULL = [
+  'январь', 'февраль', 'март', 'апрель', 'май', 'июнь',
+  'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'
+];
+let currentMatchesViewMode = 'list'; // 'list' | 'calendar'
+let matchesCalendarYear = null;
+let matchesCalendarMonth = null; // 0..11
+
+function setMatchesViewMode(mode) {
+  currentMatchesViewMode = mode === 'calendar' ? 'calendar' : 'list';
+  document.getElementById('matches-mode-list-btn')?.classList.toggle('active', currentMatchesViewMode === 'list');
+  document.getElementById('matches-mode-cal-btn')?.classList.toggle('active', currentMatchesViewMode === 'calendar');
+
+  const listSec = document.getElementById('matches-list-section');
+  const calSec = document.getElementById('matches-calendar-section');
+  if (listSec) listSec.style.display = currentMatchesViewMode === 'list' ? 'block' : 'none';
+  if (calSec) calSec.style.display = currentMatchesViewMode === 'calendar' ? 'block' : 'none';
+
+  if (currentMatchesViewMode === 'calendar') {
+    renderMatchesCalendar();
+  }
+}
+
+function shiftMatchesCalendarMonth(delta) {
+  if (matchesCalendarYear === null || matchesCalendarMonth === null) {
+    const now = new Date();
+    matchesCalendarYear = now.getFullYear();
+    matchesCalendarMonth = now.getMonth();
+  }
+  let m = matchesCalendarMonth + delta;
+  let y = matchesCalendarYear;
+  while (m < 0) { m += 12; y -= 1; }
+  while (m > 11) { m -= 12; y += 1; }
+  matchesCalendarYear = y;
+  matchesCalendarMonth = m;
+  renderMatchesCalendar();
+}
+
+function selectMatchesCalendarMonth(ymStr) {
+  const parts = String(ymStr || '').split('-');
+  if (parts.length !== 2) return;
+  const y = Number(parts[0]);
+  const m = Number(parts[1]);
+  if (!isNaN(y) && !isNaN(m) && m >= 0 && m <= 11) {
+    matchesCalendarYear = y;
+    matchesCalendarMonth = m;
+    renderMatchesCalendar();
+  }
+}
+
+function renderMatchesCalendar() {
+  const container = document.getElementById('matches-calendar-widget');
+  if (!container) return;
+
+  const clubMatches = getMatchesForClub(currentClubKey);
+  const datedMatches = clubMatches
+    .map(m => ({ match: m, ym: parseMatchDateToYM(m.match_date) }))
+    .filter(x => x.ym !== null);
+
+  // По умолчанию открываем месяц самого свежего матча (или текущий месяц)
+  if (matchesCalendarYear === null || matchesCalendarMonth === null) {
+    if (datedMatches.length > 0) {
+      let latest = datedMatches[0].ym;
+      datedMatches.forEach(({ ym }) => {
+        if (ym.year > latest.year || (ym.year === latest.year && ym.month > latest.month)) {
+          latest = ym;
+        }
+      });
+      matchesCalendarYear = latest.year;
+      matchesCalendarMonth = latest.month;
+    } else {
+      const now = new Date();
+      matchesCalendarYear = now.getFullYear();
+      matchesCalendarMonth = now.getMonth();
+    }
+  }
+
+  const year = matchesCalendarYear;
+  const month = matchesCalendarMonth;
+
+  // Строим список месяцев для выпадающего списка (все месяцы с матчами + текущий выбранный + ближайшие)
+  const monthOptionsMap = new Map();
+  const addMonthOpt = (y, mo) => {
+    const key = `${y}-${mo}`;
+    if (!monthOptionsMap.has(key)) monthOptionsMap.set(key, { y, mo, key });
+  };
+  addMonthOpt(year, month);
+  const nowDate = new Date();
+  addMonthOpt(nowDate.getFullYear(), nowDate.getMonth());
+  datedMatches.forEach(({ ym }) => addMonthOpt(ym.year, ym.month));
+  const sortedMonthOpts = Array.from(monthOptionsMap.values()).sort((a, b) => (b.y - a.y) || (b.mo - a.mo));
+
+  // Группируем матчи текущего месяца по дню
+  const matchesByDay = {};
+  datedMatches.forEach(({ match, ym }) => {
+    if (ym.year === year && ym.month === month) {
+      const d = ym.day || 1;
+      if (!matchesByDay[d]) matchesByDay[d] = [];
+      matchesByDay[d].push(match);
+    }
+  });
+
+  const firstDayOfMonth = new Date(year, month, 1);
+  // Понедельник = 0, ..., Воскресенье = 6
+  const startOffset = (firstDayOfMonth.getDay() + 6) % 7;
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const totalCells = Math.ceil((startOffset + daysInMonth) / 7) * 7;
+
+  const todayY = nowDate.getFullYear();
+  const todayM = nowDate.getMonth();
+  const todayD = nowDate.getDate();
+
+  let cellsHtml = '';
+  for (let idx = 0; idx < totalCells; idx++) {
+    const dayNum = idx - startOffset + 1;
+    if (dayNum < 1 || dayNum > daysInMonth) {
+      cellsHtml += `<div class="mcal-cell is-empty"></div>`;
+      continue;
+    }
+
+    const isToday = (year === todayY && month === todayM && dayNum === todayD);
+    const dayMatches = matchesByDay[dayNum] || [];
+
+    if (dayMatches.length === 0) {
+      cellsHtml += `
+        <div class="mcal-cell ${isToday ? 'is-today' : ''}">
+          <div class="mcal-cell-top"><span class="mcal-day-num">${dayNum}</span></div>
+        </div>
+      `;
+      continue;
+    }
+
+    const m = dayMatches[0];
+    const isUpcoming = m.status && m.status.startsWith('upcoming');
+    const isFriendly = m.status === 'friendly';
+    const t1Ours = isTeamMatchingClub(m.team1, currentClubKey);
+    const t2Ours = !t1Ours && isTeamMatchingClub(m.team2, currentClubKey);
+    const isAway = t2Ours;
+    const oppName = isAway ? (m.team1 || 'Соперник') : (m.team2 || 'Соперник');
+
+    let pillCls = 'upcoming';
+    let pillText = m.score ? m.score.replace(/\s*[:\-]\s*/, '-') : 'VS';
+    if (!isUpcoming) {
+      const out = getOurMatchOutcome(m, currentClubKey);
+      if (out) {
+        pillCls = out.cls;
+        pillText = `${out.s1}-${out.s2}`;
+      }
+    }
+
+    const extraCountTag = dayMatches.length > 1 ? `<span class="mcal-tm-tag">+${dayMatches.length - 1}</span>` : '';
+    const tmTag = isFriendly ? `<span class="mcal-tm-tag">ТМ</span>` : extraCountTag;
+
+    cellsHtml += `
+      <div class="mcal-cell has-match ${isToday ? 'is-today' : ''}" onclick="openMatchModal(${m.id})" title="${escapeAttr(m.team1 || '')} ${escapeAttr(m.score || 'VS')} ${escapeAttr(m.team2 || '')}${isFriendly ? ' (Товарищеский)' : ''}">
+        <div class="mcal-cell-top">
+          <span class="mcal-day-num">${dayNum}</span>
+          ${tmTag}
+        </div>
+        <div class="mcal-opp-wrap">
+          <span class="mcal-opp-label">${escapeAttr(oppName)}</span>
+        </div>
+        <div class="mcal-score-pill ${pillCls}">${escapeAttr(pillText)}</div>
+      </div>
+    `;
+  }
+
+  const weekdays = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+  const optionsHtml = sortedMonthOpts.map(opt => {
+    const selected = (opt.y === year && opt.mo === month) ? 'selected' : '';
+    return `<option value="${opt.key}" ${selected}>${RU_MONTH_FULL[opt.mo]} ${opt.y}</option>`;
+  }).join('');
+
+  container.innerHTML = `
+    <div class="mcal-nav">
+      <button type="button" class="mcal-nav-btn" onclick="shiftMatchesCalendarMonth(-1)" aria-label="Предыдущий месяц">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+      </button>
+      <select class="mcal-month-select" onchange="selectMatchesCalendarMonth(this.value)" aria-label="Выбор месяца">
+        ${optionsHtml}
+      </select>
+      <button type="button" class="mcal-nav-btn" onclick="shiftMatchesCalendarMonth(1)" aria-label="Следующий месяц">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+      </button>
+    </div>
+
+    <div class="mcal-weekdays">
+      ${weekdays.map(w => `<div class="mcal-weekday">${w}</div>`).join('')}
+    </div>
+
+    <div class="mcal-grid">${cellsHtml}</div>
+  `;
 }
 
 function renderUpcomingWidget() {
   const container = document.getElementById('upcoming-match-widget');
   if (!container) return;
-  const upcoming = allMatches.find(m => m.status && m.status.startsWith('upcoming'));
+  const clubMatches = getMatchesForClub(currentClubKey);
+  const upcoming = clubMatches.find(m => m.status && m.status.startsWith('upcoming'));
 
   if (!upcoming) {
     container.innerHTML = `
@@ -1747,7 +2122,7 @@ function renderUpcomingWidget() {
 function renderTeamFormWidget() {
   const container = document.getElementById('team-form-widget');
   if (!container) return;
-  const formMatches = allMatches.filter(m => m.status === 'finished' || m.status === 'friendly');
+  const formMatches = getMatchesForClub(currentClubKey).filter(m => m.status === 'finished' || m.status === 'friendly');
 
   if (formMatches.length === 0) {
     container.innerHTML = `<div class="sofa-empty-inline">Недостаточно матчей для аналитики</div>`;
@@ -1776,11 +2151,252 @@ function renderTeamFormWidget() {
   container.innerHTML = html;
 }
 
+let currentKeyPlayersWindow = 20;
+
+function setKeyPlayersWindow(limit) {
+  currentKeyPlayersWindow = Number(limit) || 0;
+  renderKeyPlayersWidget();
+}
+
+function formatKeyPlayerShortName(fullName) {
+  const parts = String(fullName || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length <= 1) return parts[0] || '';
+  return `${parts[0]} ${parts[1].charAt(0).toUpperCase()}.`;
+}
+
+function getOurLineupForKeyPlayers(match, clubKey = currentClubKey) {
+  const t1Ours = isTeamMatchingClub(match.team1, clubKey);
+  const t2Ours = !t1Ours && isTeamMatchingClub(match.team2, clubKey);
+  const primaryNum = t2Ours ? 2 : 1;
+  const fallbackNum = primaryNum === 1 ? 2 : 1;
+
+  const l1 = normalizeLineupChanges(getParsedLineupForMatch(match, primaryNum));
+  if (Array.isArray(l1.startingXI) && l1.startingXI.length > 0) return l1;
+
+  const l2 = normalizeLineupChanges(getParsedLineupForMatch(match, fallbackNum));
+  if (Array.isArray(l2.startingXI) && l2.startingXI.length > 0) return l2;
+
+  return null;
+}
+
+function renderKeyPlayersWidget() {
+  const container = document.getElementById('key-players-widget');
+  if (!container) return;
+
+  // Строго без учёта товарищеских матчей
+  const officialWithLineups = getMatchesForClub(currentClubKey)
+    .filter(m => m.status === 'finished')
+    .map(m => ({ match: m, lineup: getOurLineupForKeyPlayers(m, currentClubKey) }))
+    .filter(item => item.lineup && item.lineup.startingXI && item.lineup.startingXI.length > 0);
+
+  if (officialWithLineups.length === 0) {
+    container.style.display = 'none';
+    container.innerHTML = '';
+    return;
+  }
+
+  container.style.display = 'block';
+
+  const filterDefs = [
+    { limit: 5,  label: 'Последние 5 матчей' },
+    { limit: 10, label: 'Последние 10 матчей' },
+    { limit: 20, label: 'Последние 20 матчей' },
+    { limit: 0,  label: 'Все матчи' }
+  ];
+
+  const sample = currentKeyPlayersWindow > 0
+    ? officialWithLineups.slice(0, currentKeyPlayersWindow)
+    : officialWithLineups;
+  const totalSample = sample.length;
+
+  // 1. Определяем самую частую схему за выбранный отрезок
+  const formationCounts = {};
+  const formationTemplate = {};
+  sample.forEach(({ lineup }) => {
+    const fName = String(lineup.formation || '2-1-2').trim() || '2-1-2';
+    formationCounts[fName] = (formationCounts[fName] || 0) + 1;
+    if (!formationTemplate[fName]) {
+      formationTemplate[fName] = lineup.startingXI.map(p => ({
+        x: Number(p.x ?? 50),
+        y: Number(p.y ?? 50),
+        isGk: Boolean(p.isGk)
+      }));
+    }
+  });
+
+  let mainFormation = Object.keys(formationCounts)[0];
+  Object.keys(formationCounts).forEach(f => {
+    if (formationCounts[f] > formationCounts[mainFormation]) mainFormation = f;
+  });
+  const mainFormationCount = formationCounts[mainFormation] || 0;
+
+  // Эталонные координаты слотов основной схемы
+  let slots = formationTemplate[mainFormation];
+  if (!Array.isArray(slots) || slots.length === 0) {
+    const fallbackCoords = FORMATIONS_5V5[mainFormation] || buildFormationCoordsFromPattern(mainFormation);
+    slots = (fallbackCoords || []).map((c, i) => ({ x: c.x, y: c.y, isGk: i === 0 }));
+  }
+  // Убедимся, что хотя бы самый нижний слот помечен как GK, если ни один не помечен
+  if (slots.length > 0 && !slots.some(s => s.isGk)) {
+    let maxYIdx = 0;
+    slots.forEach((s, i) => { if (s.y > slots[maxYIdx].y) maxYIdx = i; });
+    slots[maxYIdx].isGk = true;
+  }
+
+  // 2. Считаем выходы каждого игрока в старте и его частоту по каждому слоту
+  const playerStats = {}; // key -> { name, starts, photoUrl, num }
+  const slotVotes = slots.map(() => ({})); // slotIdx -> { key: count }
+
+  const normKey = (name) => String(name || '').trim().toLowerCase();
+
+  sample.forEach(({ lineup }) => {
+    const seenInMatch = new Set();
+    (lineup.startingXI || []).forEach(pl => {
+      const rawName = String(pl.name || '').trim();
+      if (!rawName) return;
+      const squadMatch = findSquadPlayerByName(rawName);
+      const canonicalName = squadMatch ? squadMatch.name : rawName;
+      const key = normKey(canonicalName);
+
+      if (!playerStats[key]) {
+        playerStats[key] = {
+          name: canonicalName,
+          starts: 0,
+          photoUrl: squadMatch?.photo_url || pl.photo_url || '',
+          num: squadMatch?.number || pl.num || ''
+        };
+      } else if (!playerStats[key].photoUrl && (squadMatch?.photo_url || pl.photo_url)) {
+        playerStats[key].photoUrl = squadMatch?.photo_url || pl.photo_url;
+      }
+
+      if (!seenInMatch.has(key)) {
+        playerStats[key].starts += 1;
+        seenInMatch.add(key);
+      }
+
+      // Находим ближайший слот основной схемы
+      const px = Number(pl.x ?? 50);
+      const py = Number(pl.y ?? 50);
+      const isPlGk = Boolean(pl.isGk) || py >= 82;
+
+      let bestSlotIdx = -1;
+      let bestDist = Infinity;
+      slots.forEach((sl, sIdx) => {
+        if (isPlGk && !sl.isGk) return;
+        if (!isPlGk && sl.isGk) return;
+        const d = (px - sl.x) * (px - sl.x) + (py - sl.y) * (py - sl.y);
+        if (d < bestDist) {
+          bestDist = d;
+          bestSlotIdx = sIdx;
+        }
+      });
+      if (bestSlotIdx === -1) {
+        slots.forEach((sl, sIdx) => {
+          const d = (px - sl.x) * (px - sl.x) + (py - sl.y) * (py - sl.y);
+          if (d < bestDist) {
+            bestDist = d;
+            bestSlotIdx = sIdx;
+          }
+        });
+      }
+      if (bestSlotIdx >= 0) {
+        slotVotes[bestSlotIdx][key] = (slotVotes[bestSlotIdx][key] || 0) + 1;
+      }
+    });
+  });
+
+  // 3. Назначаем игроков на слоты без повторений (жадно по частоте слота + общим выходам)
+  const assigned = new Array(slots.length).fill(null);
+  const usedPlayers = new Set();
+
+  // Сначала назначаем вратарский слот
+  const gkSlotIdx = slots.findIndex(s => s.isGk);
+  if (gkSlotIdx >= 0) {
+    const gkCandidates = Object.entries(slotVotes[gkSlotIdx])
+      .sort((a, b) => (b[1] - a[1]) || ((playerStats[b[0]]?.starts || 0) - (playerStats[a[0]]?.starts || 0)));
+    if (gkCandidates.length > 0) {
+      assigned[gkSlotIdx] = gkCandidates[0][0];
+      usedPlayers.add(gkCandidates[0][0]);
+    }
+  }
+
+  // Затем полевые слоты по максимальной уверенности
+  const pairs = [];
+  slots.forEach((sl, sIdx) => {
+    if (assigned[sIdx]) return;
+    Object.entries(slotVotes[sIdx]).forEach(([pKey, cnt]) => {
+      pairs.push({ sIdx, pKey, score: cnt * 1000 + (playerStats[pKey]?.starts || 0) });
+    });
+  });
+  pairs.sort((a, b) => b.score - a.score);
+  pairs.forEach(({ sIdx, pKey }) => {
+    if (!assigned[sIdx] && !usedPlayers.has(pKey)) {
+      assigned[sIdx] = pKey;
+      usedPlayers.add(pKey);
+    }
+  });
+
+  // Если остались незаполненные слоты — добираем самых частых свободных игроков
+  const remainingPlayers = Object.keys(playerStats)
+    .filter(k => !usedPlayers.has(k))
+    .sort((a, b) => playerStats[b].starts - playerStats[a].starts);
+  let remPtr = 0;
+  for (let i = 0; i < slots.length; i++) {
+    if (!assigned[i] && remPtr < remainingPlayers.length) {
+      assigned[i] = remainingPlayers[remPtr++];
+      usedPlayers.add(assigned[i]);
+    }
+  }
+
+  const pillsHtml = filterDefs.map(f => `
+    <button type="button" class="kp-filter-pill ${currentKeyPlayersWindow === f.limit ? 'active' : ''}" onclick="setKeyPlayersWindow(${f.limit})">${f.label}</button>
+  `).join('');
+
+  const nodesHtml = slots.map((sl, sIdx) => {
+    const pKey = assigned[sIdx];
+    const pInfo = pKey ? playerStats[pKey] : null;
+    if (!pInfo) return '';
+    // Мягко масштабируем Y в диапазон 15%..84%, чтобы имена и счётчик снизу всегда помещались
+    const clampedX = Math.max(15, Math.min(85, sl.x));
+    const mappedY = Math.max(15, Math.min(84, 14 + (sl.y / 100) * 71));
+    const safeName = pInfo.name.replace(/'/g, "\\'");
+    const shortName = formatKeyPlayerShortName(pInfo.name);
+    return `
+      <div class="kp-player-node" style="left:${clampedX}%; top:${mappedY}%;" onclick="openPlayerProfileByName('${safeName}')" title="${escapeAttr(pInfo.name)} — ${pInfo.starts} из ${totalSample} матчей">
+        <div class="kp-player-avatar ${sl.isGk ? 'gk' : ''}">${renderAvatarInner(pInfo.photoUrl, pInfo.num || '•')}</div>
+        <div class="kp-player-name">${escapeAttr(shortName)}</div>
+        <div class="kp-player-apps">${pInfo.starts}/${totalSample}</div>
+      </div>
+    `;
+  }).join('');
+
+  const logoSrc = (typeof currentTheme !== 'undefined' && currentTheme === 'light' && typeof ASSET_LOGO_LIGHT !== 'undefined')
+    ? ASSET_LOGO_LIGHT
+    : (typeof ASSET_LOGO !== 'undefined' ? ASSET_LOGO : '');
+
+  container.innerHTML = `
+    <div class="kp-title">Основные игроки</div>
+    <div class="kp-filter-bar">${pillsHtml}</div>
+    <div class="kp-formation-sub">Основная схема: <strong>${escapeAttr(mainFormation)}</strong> (${mainFormationCount}/${totalSample} ${pluralizeRu(totalSample, 'матч', 'матча', 'матчей')})</div>
+    <div class="kp-pitch">
+      <div class="kp-pitch-center-arc"></div>
+      <div class="kp-pitch-box-outer"></div>
+      <div class="kp-pitch-box-inner"></div>
+      ${nodesHtml}
+      <div class="kp-pitch-watermark">
+        ${logoSrc ? `<img src="${logoSrc}" alt="">` : ''}
+        <span>TopBin</span>
+      </div>
+    </div>
+    <div class="kp-footer-note">Без учета товарищеских матчей</div>
+  `;
+}
+
 function renderTeamStats() {
   const container = document.getElementById('team-stats-widget');
   if (!container) return;
 
-  const finishedMatches = allMatches.filter(m => m.status === 'finished');
+  const finishedMatches = getMatchesForClub(currentClubKey).filter(m => m.status === 'finished');
   if (finishedMatches.length === 0) {
     container.innerHTML = `<div class="sofa-empty-inline">Статистика появится после первых завершенных матчей</div>`;
     return;
@@ -1902,7 +2518,7 @@ function getPlayerDefensiveActions(player, seasonFilter = null) {
 
 function getSquadStatsList(seasonFilter = null) {
   const sFilter = seasonFilter || selectedTopSeason || getActiveSeasonName();
-  return allSquad.map(p => {
+  return getSquadForClub(currentClubKey).map(p => {
     const sum = getPlayerSeasonSummary(p, sFilter) || { mp: 0, gls: 0, ast: 0, sv: 0, avgRating: 0 };
     return {
       player: p,
@@ -2038,8 +2654,24 @@ function openMatchModal(matchId) {
   const isUpcoming = match.status && match.status.startsWith('upcoming');
 
   document.getElementById('m-date').innerText = match.match_date || 'Дата не указана';
-  document.getElementById('m-team1').innerText = match.team1 || 'Команда 1';
-  document.getElementById('m-team2').innerText = match.team2 || 'Команда 2';
+  const mTeam1El = document.getElementById('m-team1');
+  const mTeam2El = document.getElementById('m-team2');
+  mTeam1El.innerText = match.team1 || 'Команда 1';
+  mTeam2El.innerText = match.team2 || 'Команда 2';
+
+  [
+    { el: mTeam1El, name: match.team1 },
+    { el: mTeam2El, name: match.team2 }
+  ].forEach(({ el, name }) => {
+    if (!el) return;
+    if (isSecondTeamName(name)) {
+      el.onclick = () => switchClub('second', true);
+    } else if (isMainTeamName(name)) {
+      el.onclick = () => switchClub('main', true);
+    } else {
+      el.onclick = null;
+    }
+  });
 
   const t1Icon = document.getElementById('m-team1-icon');
   const t2Icon = document.getElementById('m-team2-icon');
@@ -2795,13 +3427,16 @@ function openMatchPlayerBreakdownModal(teamNum, playerIdx, phaseIdx = 0, swipeDi
 
         <div class="mp-header-right">
           <button type="button" class="modal-close-x" onclick="closeMatchPlayerBreakdownModal()" aria-label="Закрыть">✕</button>
-          ${(squadP && !p.isGuest) ? `<button type="button" class="mp-profile-pill" onclick="closeMatchPlayerBreakdownModal(); openPlayerProfileByName('${safeName}')">Профиль ›</button>` : ''}
+          ${(!hideSwitcher && squadP && !p.isGuest) ? `<button type="button" class="mp-profile-pill" onclick="closeMatchPlayerBreakdownModal(); openPlayerProfileByName('${safeName}')">Профиль ›</button>` : ''}
         </div>
       </div>
 
-      <div class="mp-match-line mp-anim-block" style="--d:1;">
-        <span class="mp-match-teams">${match.team1 || 'Команда 1'} ${scoreFormatted} ${match.team2 || 'Команда 2'}</span>
-        <span class="mp-match-date">${match.match_date || ''}</span>
+      <div class="mp-match-line mp-anim-block ${hideSwitcher ? 'is-clickable' : ''}" style="--d:1;" ${hideSwitcher ? `onclick="openMatchCenterFromBreakdown(${match.id})" title="Открыть матч-центр"` : ''}>
+        <div class="mp-match-line-left">
+          <span class="mp-match-teams">${match.team1 || 'Команда 1'} ${scoreFormatted} ${match.team2 || 'Команда 2'}</span>
+          <span class="mp-match-date">${match.match_date || ''}</span>
+        </div>
+        ${hideSwitcher ? `<span class="mp-match-open-pill">Матч-центр ›</span>` : ''}
       </div>
 
       <div class="mp-badges-strip mp-anim-block" style="--d:2;">
@@ -3763,6 +4398,7 @@ async function saveSquadPlayer() {
   const position = document.getElementById('player-pos-input').value;
   const status = document.getElementById('player-status-input').value.trim();
   const urlPhoto = document.getElementById('player-photo-input').value.trim();
+  const teamAssign = document.getElementById('player-team-select')?.value || 'main';
 
   if (!name) return alert('Введите имя игрока');
 
@@ -3770,17 +4406,23 @@ async function saveSquadPlayer() {
     const photo_url = fileDataUrl || urlPhoto;
     const payload = { name, number, dob, position, secondary_positions: JSON.stringify(selectedSecondaryPositions), status, photo_url };
     let error = null;
+    let savedId = editingSquadPlayerId;
 
     if (editingSquadPlayerId) {
       const res = await _supabase.from('squad').update(payload).eq('id', editingSquadPlayerId);
       error = res.error;
     } else {
-      const res = await _supabase.from('squad').insert([payload]);
+      const res = await _supabase.from('squad').insert([payload]).select('id');
       error = res.error;
+      if (res.data && res.data[0]) savedId = res.data[0].id;
     }
 
     if (error) alert('Ошибка сохранения игрока: ' + error.message);
-    else { resetSquadForm(); loadSquad(); }
+    else {
+      if (savedId) await savePlayerTeamAssignment(savedId, teamAssign);
+      resetSquadForm();
+      loadSquad();
+    }
   });
 }
 
@@ -3793,6 +4435,8 @@ function editSquadPlayer(id) {
   document.getElementById('player-number-input').value = player.number || '';
   document.getElementById('player-dob-input').value = player.dob || '';
   document.getElementById('player-pos-input').value = player.position || 'CF';
+  const teamSel = document.getElementById('player-team-select');
+  if (teamSel) teamSel.value = getPlayerClubAssignment(player.id);
   document.getElementById('player-status-input').value = player.status || '';
   document.getElementById('player-photo-input').value = player.photo_url || '';
   document.getElementById('player-photo-file-input').value = '';
@@ -3827,6 +4471,8 @@ function resetSquadForm() {
   document.getElementById('player-photo-input').value = '';
   document.getElementById('player-photo-file-input').value = '';
   document.getElementById('player-pos-input').value = 'CF';
+  const teamSelReset = document.getElementById('player-team-select');
+  if (teamSelReset) teamSelReset.value = 'main';
   selectedSecondaryPositions = [];
   setAppTheme(localStorage.getItem('topbin_theme') || 'purple');
   syncDeviceClass();
@@ -3916,10 +4562,11 @@ function renderAdminRoster() {
   if (!container) return;
   if (!adminLineup1.roster) adminLineup1.roster = [];
 
-  if (allSquad.length === 0) {
+  const visibleSquad = getSquadForAdminMatchCreation();
+  if (visibleSquad.length === 0) {
     container.innerHTML = '<div style="color:var(--hint); font-size:12px;">Состав пуст.</div>';
   } else {
-    container.innerHTML = allSquad.map(p => {
+    container.innerHTML = visibleSquad.map(p => {
       const isSelected = adminLineup1.roster.some(item => typeof item === 'string' && item === p.name);
       const safeName = p.name.replace(/'/g, "\\'");
       return `
@@ -3999,7 +4646,7 @@ function populateAbsencePlayerSelect() {
   const selectEl = document.getElementById('absence-player-select');
   if (!selectEl) return;
   selectEl.innerHTML = '<option value="">-- Выберите из состава --</option>' +
-    allSquad.map(p => `<option value="${escapeAttr(p.name)}">${p.name}</option>`).join('');
+    getSquadForAdminMatchCreation().map(p => `<option value="${escapeAttr(p.name)}">${p.name}</option>`).join('');
 }
 
 function renderAdminAbsences() {
@@ -4050,7 +4697,7 @@ function populateBenchPlayerSelect() {
   const selectEl = document.getElementById('bench-player-select');
   if (!selectEl) return;
   selectEl.innerHTML = '<option value="">-- Выберите из состава --</option>' +
-    allSquad.map(p => `<option value="${escapeAttr(p.name)}">${p.name}${p.number ? ' (#' + p.number + ')' : ''}</option>`).join('');
+    getSquadForAdminMatchCreation().map(p => `<option value="${escapeAttr(p.name)}">${p.name}${p.number ? ' (#' + p.number + ')' : ''}</option>`).join('');
 }
 
 function renderAdminBenchList() {
@@ -4760,10 +5407,11 @@ function openAdminPlayerSelectModal(playerIndex) {
   const container = document.getElementById('admin-player-select-list');
   container.innerHTML = '';
 
-  if (allSquad.length === 0) {
+  const visibleSquad = getSquadForAdminMatchCreation();
+  if (visibleSquad.length === 0) {
     container.innerHTML = '<div class="sofa-empty-inline">В общем составе нет игроков</div>';
   } else {
-    allSquad.forEach(p => {
+    visibleSquad.forEach(p => {
       const item = document.createElement('div');
       item.className = 'player-row-card clickable-card';
       item.innerHTML = `
@@ -4925,7 +5573,7 @@ function assignSquadPlayerToPitch(squadPlayer) {
 function populateSquadDatalist() {
   const dl = document.getElementById('squad-names-datalist');
   if (!dl) return;
-  dl.innerHTML = allSquad.map(p => `<option value="${escapeAttr(p.name)}"></option>`).join('');
+  dl.innerHTML = getSquadForAdminMatchCreation().map(p => `<option value="${escapeAttr(p.name)}"></option>`).join('');
 }
 
 function renderAdminGoalsBuilder() {
@@ -6353,6 +7001,7 @@ window.addEventListener('DOMContentLoaded', () => {
   hydrateInteractiveBannerFromCache();
   loadInteractiveBanner();
   initInteractiveBannerAdminListeners();
+  loadSquadTeamsMap();
   loadBallonDorData();
   loadAndMaybeShowPopupNews();
   loadTgBotUsername();
@@ -6723,6 +7372,13 @@ function openMatchBreakdownFromProfileTile(matchId, teamNum, playerIdx, phaseIdx
   if (!m) return;
   currentMatchObject = m;
   openMatchPlayerBreakdownModal(teamNum, playerIdx, phaseIdx, null, true);
+}
+
+function openMatchCenterFromBreakdown(matchId) {
+  closeMatchPlayerBreakdownModal();
+  if (matchId !== undefined && matchId !== null) {
+    openMatchModal(matchId);
+  }
 }
 
 function renderPlayerLast12Months(player) {
@@ -8451,15 +9107,17 @@ let deepLinkHandled = false;
 
 function hydrateFromLocalCache() {
   let hydrated = false;
+  hydrateSquadTeamsMapFromCache();
   try {
     const cachedSquad = localStorage.getItem('topbin_cache_squad');
     if (cachedSquad) {
       const arr = JSON.parse(cachedSquad);
       if (Array.isArray(arr) && arr.length > 0 && allSquad.length === 0) {
         allSquad = arr;
-        const countEl = document.getElementById('header-squad-count');
-        if (countEl) countEl.innerText = `${allSquad.length} ${pluralizeRu(allSquad.length, 'игрок', 'игрока', 'игроков')}`;
-        renderSquadView();
+        if (squadTeamsMapLoaded) {
+          updateClubHeaderUI();
+          renderSquadView();
+        }
         hydrated = true;
       }
     }
@@ -8475,6 +9133,7 @@ function hydrateFromLocalCache() {
         renderMatches();
         renderUpcomingWidget();
         renderTeamStats();
+        renderKeyPlayersWidget();
         hydrated = true;
       }
     }

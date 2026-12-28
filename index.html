@@ -44,8 +44,18 @@
       <div class="team-header">
         <div class="team-title-row">
           <div class="team-identity-block">
-            <div class="team-name-row">
-              <div class="team-name">ФК Яйц</div>
+            <div class="team-name-row club-secret-wrap">
+              <div class="team-name" id="header-club-name" onclick="toggleClubSecretMenu(event)">ФК Яйц</div>
+              <div class="club-secret-menu" id="club-secret-menu">
+                <button type="button" class="club-secret-option active" id="club-opt-main" onclick="selectClubFromMenu('main')">
+                  <span>ФК Яйц</span>
+                  <span class="club-secret-check">✓</span>
+                </button>
+                <button type="button" class="club-secret-option" id="club-opt-second" onclick="selectClubFromMenu('second')">
+                  <span>ФК Яйц 2</span>
+                  <span class="club-secret-check">✓</span>
+                </button>
+              </div>
             </div>
             <div class="team-submeta">
               <span class="flag-label"><svg class="country-flag-svg" viewBox="0 0 18 12" aria-hidden="true"><rect width="18" height="4" y="0" fill="#ffffff"/><rect width="18" height="4" y="4" fill="#0039a6"/><rect width="18" height="4" y="8" fill="#d52b1e"/></svg>Россия</span>
@@ -86,6 +96,8 @@
             <div id="team-form-widget" class="card">
               <div class="sofa-empty-inline">Недостаточно матчей для аналитики</div>
             </div>
+
+            <div id="key-players-widget" class="card key-players-card" style="margin-top:16px; display:none;"></div>
           </div>
 
           <div class="sofa-col-side">
@@ -102,11 +114,22 @@
 
       <!-- ВКЛАДКА 2: МАТЧИ -->
       <div id="tab-matches" class="tab-content">
-        <div class="sofa-block-header">
-          <span class="section-title">Календарь и результаты</span>
-          <span class="sofa-block-sub" id="matches-count-label">Сезон 2026</span>
+        <div class="matches-view-switch" role="tablist" aria-label="Режим отображения матчей">
+          <button type="button" class="matches-view-btn active" id="matches-mode-list-btn" onclick="setMatchesViewMode('list')">СПИСОК</button>
+          <button type="button" class="matches-view-btn" id="matches-mode-cal-btn" onclick="setMatchesViewMode('calendar')">КАЛЕНДАРЬ</button>
         </div>
-        <div id="matches-list" class="sofa-matches-panel">Загрузка...</div>
+
+        <div id="matches-list-section">
+          <div class="sofa-block-header">
+            <span class="section-title">Календарь и результаты</span>
+            <span class="sofa-block-sub" id="matches-count-label">Сезон 2026</span>
+          </div>
+          <div id="matches-list" class="sofa-matches-panel">Загрузка...</div>
+        </div>
+
+        <div id="matches-calendar-section" style="display:none;">
+          <div id="matches-calendar-widget" class="card mcal-card"></div>
+        </div>
       </div>
 
       <!-- ВКЛАДКА 3: СОСТАВ -->
@@ -427,6 +450,13 @@
 
           <label class="sofa-field-label">Дополнительные позиции</label>
           <div class="pos-pills-grid" id="secondary-pos-pills"></div>
+
+          <label class="sofa-field-label" for="player-team-select">Команда игрока</label>
+          <select id="player-team-select">
+            <option value="main">ФК Яйц (основная)</option>
+            <option value="second">ФК Яйц 2</option>
+            <option value="both">Обе команды (ФК Яйц + ФК Яйц 2)</option>
+          </select>
 
           <label class="sofa-field-label">Статус игрока</label>
           <input type="text" id="player-status-input" placeholder="Оставьте пустым или укажите статус (например, Травмирован)">
