@@ -196,6 +196,25 @@
 
         <textarea id="news-caption-input" rows="4" placeholder="Введите текст обзора или новости..."></textarea>
 
+        <!-- ПРИКРЕПЛЕНИЕ ОПРОСА К НОВОСТИ -->
+        <div class="news-poll-builder-toggle">
+          <label class="admin-remember-row" style="margin:2px 0 4px;">
+            <input type="checkbox" id="news-poll-enabled" onchange="toggleNewsPollBuilder()">
+            <span>Прикрепить опрос</span>
+          </label>
+        </div>
+        <div id="news-poll-builder" class="news-poll-builder" style="display:none;">
+          <input type="text" id="news-poll-question" placeholder="Вопрос опроса (например: Какую форму выбираем?)">
+          <div id="news-poll-options-list" class="news-poll-options-list"></div>
+          <div class="news-poll-builder-actions">
+            <button type="button" class="btn-small" onclick="addNewsPollOptionInput()">+ Вариант</button>
+            <label class="admin-remember-row" style="margin:0;">
+              <input type="checkbox" id="news-poll-multi">
+              <span>Несколько вариантов</span>
+            </label>
+          </div>
+        </div>
+
         <label class="admin-remember-row" style="margin:6px 0 8px;">
           <input type="checkbox" id="notify-tg-news" checked>
           <span>Отправить уведомление в Telegram</span>

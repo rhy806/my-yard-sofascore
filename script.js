@@ -6619,16 +6619,199 @@ function formatSupabaseDate(dateString) {
 }
 
 window.newsPosts = [];
+const NEWS_POLLS_KEY = 'news_polls_v1';
+let newsPollsStore = {};
+let newsPollsLoaded = false;
+
+async function loadNewsPollsStore(force = false) {
+  if (newsPollsLoaded && !force) return newsPollsStore;
+  try {
+    const { data } = await _supabase.from('app_settings').select('value').eq('key', NEWS_POLLS_KEY);
+    if (Array.isArray(data) && data.length > 0 && data[0].value) {
+      const parsed = JSON.parse(data[0].value);
+      if (parsed && typeof parsed === 'object') newsPollsStore = parsed;
+    }
+  } catch (e) {}
+  newsPollsLoaded = true;
+  return newsPollsStore;
+}
+
+function toggleNewsPollBuilder() {
+  const cb = document.getElementById('news-poll-enabled');
+  const box = document.getElementById('news-poll-builder');
+  if (!box) return;
+  const on = Boolean(cb && cb.checked);
+  box.style.display = on ? 'flex' : 'none';
+  if (on) {
+    const list = document.getElementById('news-poll-options-list');
+    if (list && list.children.length === 0) {
+      addNewsPollOptionInput();
+      addNewsPollOptionInput();
+    }
+  }
+}
+
+function addNewsPollOptionInput(val = '') {
+  const list = document.getElementById('news-poll-options-list');
+  if (!list) return;
+  if (list.children.length >= 8) return alert('Максимум 8 вариантов ответа');
+  const idx = list.children.length + 1;
+  const row = document.createElement('div');
+  row.className = 'news-poll-opt-input-row';
+  row.innerHTML = `
+    <input type="text" class="news-poll-opt-input" placeholder="Вариант ${idx}" value="${escapeAttr(val)}">
+    <button type="button" class="news-poll-opt-rm" onclick="removeNewsPollOptionInput(this)" title="Удалить вариант" aria-label="Удалить">✕</button>
+  `;
+  list.appendChild(row);
+}
+
+function removeNewsPollOptionInput(btn) {
+  const list = document.getElementById('news-poll-options-list');
+  if (!list || list.children.length <= 2) return;
+  btn.closest('.news-poll-opt-input-row')?.remove();
+  Array.from(list.querySelectorAll('.news-poll-opt-input')).forEach((inp, i) => {
+    inp.placeholder = `Вариант ${i + 1}`;
+  });
+}
+
+function resetNewsPollBuilder() {
+  const cb = document.getElementById('news-poll-enabled');
+  const box = document.getElementById('news-poll-builder');
+  const q = document.getElementById('news-poll-question');
+  const m = document.getElementById('news-poll-multi');
+  const list = document.getElementById('news-poll-options-list');
+  if (cb) cb.checked = false;
+  if (box) box.style.display = 'none';
+  if (q) q.value = '';
+  if (m) m.checked = false;
+  if (list) list.innerHTML = '';
+}
+
+function renderNewsPollHtml(postId) {
+  const poll = newsPollsStore[String(postId)];
+  if (!poll || !Array.isArray(poll.options) || poll.options.length < 2) return '';
+
+  const votesObj = (poll.votes && typeof poll.votes === 'object') ? poll.votes : {};
+  const user = (typeof getCurrentTelegramUser === 'function') ? getCurrentTelegramUser() : null;
+  const uid = user ? String(user.id) : null;
+  const myRaw = uid ? votesObj[uid] : null;
+  const myChoices = Array.isArray(myRaw) ? myRaw.map(Number) : (typeof myRaw === 'number' ? [myRaw] : []);
+  const hasVoted = myChoices.length > 0;
+  const canManage = isAdmin || hasUserPermission('news');
+
+  const counts = poll.options.map(() => 0);
+  let totalVoters = 0;
+  let totalVotes = 0;
+  Object.values(votesObj).forEach(v => {
+    const arr = Array.isArray(v) ? v : (typeof v === 'number' ? [v] : []);
+    if (arr.length > 0) totalVoters++;
+    arr.forEach(idx => {
+      if (idx >= 0 && idx < counts.length) {
+        counts[idx]++;
+        totalVotes++;
+      }
+    });
+  });
+
+  const showResults = hasVoted || poll.closed || canManage;
+  const denom = poll.multi ? Math.max(totalVoters, 1) : Math.max(totalVotes, 1);
+
+  return `
+    <div class="news-poll-card" id="news-poll-${postId}">
+      <div class="news-poll-head">
+        <div class="news-poll-question">${escapeAttr(poll.question || 'Опрос')}</div>
+        <div class="news-poll-meta-row">
+          <span class="news-poll-type">${poll.closed ? 'Опрос завершён' : (poll.multi ? 'Можно выбрать несколько' : 'Один вариант')}</span>
+          ${canManage ? `<button type="button" class="news-poll-admin-toggle" onclick="toggleNewsPollClosed('${postId}')">${poll.closed ? 'Открыть' : 'Завершить'}</button>` : ''}
+        </div>
+      </div>
+      <div class="news-poll-options">
+        ${poll.options.map((optText, idx) => {
+          const cnt = counts[idx];
+          const pct = totalVoters > 0 ? Math.round((cnt / denom) * 100) : 0;
+          const picked = myChoices.includes(idx);
+          return `
+            <button type="button" class="news-poll-option ${picked ? 'picked' : ''} ${poll.closed ? 'closed' : ''}" onclick="voteInNewsPoll('${postId}', ${idx})" ${poll.closed ? 'disabled' : ''}>
+              ${showResults ? `<div class="news-poll-fill" style="width:${pct}%;"></div>` : ''}
+              <div class="news-poll-opt-content">
+                <span class="news-poll-opt-check">${picked ? '✓' : ''}</span>
+                <span class="news-poll-opt-label">${escapeAttr(optText)}</span>
+                ${showResults ? `<span class="news-poll-opt-pct">${pct}% <small>(${cnt})</small></span>` : ''}
+              </div>
+            </button>
+          `;
+        }).join('')}
+      </div>
+      <div class="news-poll-footer">
+        <span>${totalVoters} ${pluralizeRu(totalVoters, 'голос', 'голоса', 'голосов')}</span>
+        ${!user && !poll.closed ? `<span class="news-poll-login-hint">Войдите через Telegram, чтобы проголосовать</span>` : (hasVoted && !poll.closed ? `<span class="news-poll-login-hint">Нажмите снова, чтобы изменить голос</span>` : '')}
+      </div>
+    </div>
+  `;
+}
+
+async function voteInNewsPoll(postId, optIdx) {
+  const pid = String(postId);
+  const poll = newsPollsStore[pid];
+  if (!poll || poll.closed) return;
+
+  const user = (typeof getCurrentTelegramUser === 'function') ? getCurrentTelegramUser() : null;
+  if (!user || !user.id) {
+    if (confirm('Для участия в опросе нужен вход через Telegram. Открыть вкладку «Профиль»?')) {
+      switchMainTab('profile', document.getElementById('profile-nav-btn'));
+    }
+    return;
+  }
+
+  const uid = String(user.id);
+  if (!poll.votes || typeof poll.votes !== 'object') poll.votes = {};
+  const curRaw = poll.votes[uid];
+  let cur = Array.isArray(curRaw) ? curRaw.map(Number) : (typeof curRaw === 'number' ? [curRaw] : []);
+
+  if (poll.multi) {
+    if (cur.includes(optIdx)) cur = cur.filter(i => i !== optIdx);
+    else cur.push(optIdx);
+  } else {
+    if (cur.includes(optIdx)) cur = [];
+    else cur = [optIdx];
+  }
+
+  if (cur.length === 0) delete poll.votes[uid];
+  else poll.votes[uid] = cur;
+
+  const slot = document.getElementById(`news-poll-${pid}`);
+  if (slot) slot.outerHTML = renderNewsPollHtml(pid);
+
+  try {
+    await persistAppSettingJson(NEWS_POLLS_KEY, newsPollsStore);
+  } catch (e) {
+    console.error('Ошибка сохранения голоса в опросе:', e);
+  }
+}
+
+async function toggleNewsPollClosed(postId) {
+  if (!isAdmin && !hasUserPermission('news')) return;
+  const pid = String(postId);
+  const poll = newsPollsStore[pid];
+  if (!poll) return;
+  poll.closed = !poll.closed;
+  const slot = document.getElementById(`news-poll-${pid}`);
+  if (slot) slot.outerHTML = renderNewsPollHtml(pid);
+  try {
+    await persistAppSettingJson(NEWS_POLLS_KEY, newsPollsStore);
+  } catch (e) {
+    alert('Ошибка сохранения статуса опроса');
+  }
+}
 
 window.fetchNewsPosts = async function() {
   try {
-    const { data, error } = await supabaseClient
-      .from('news')
-      .select('*')
-      .order('created_at', { ascending: false });
-
-    if (error) throw error;
-    window.newsPosts = data || [];
+    const [newsRes] = await Promise.all([
+      supabaseClient.from('news').select('*').order('created_at', { ascending: false }),
+      loadNewsPollsStore(true)
+    ]);
+    if (newsRes.error) throw newsRes.error;
+    window.newsPosts = newsRes.data || [];
   } catch (err) {
     console.error('Ошибка загрузки новостей:', err);
   }
@@ -6717,6 +6900,8 @@ window.renderNewsFeed = function() {
     }
 
     const displayDate = post.created_at ? formatSupabaseDate(post.created_at) : (post.date || '');
+    const pollHtml = renderNewsPollHtml(post.id);
+    const badgeLabel = pollHtml ? (post.caption || mediaHtml ? 'Обзор • Опрос' : 'Опрос') : 'Обзор';
 
     return `
       <article class="news-post-card" id="news-post-${post.id}">
@@ -6729,12 +6914,13 @@ window.renderNewsFeed = function() {
             </div>
           </div>
           <div style="display:flex; align-items:center; gap:8px;">
-            <span class="sofa-season-pill" style="font-size:11px;">Обзор</span>
+            <span class="sofa-season-pill" style="font-size:11px;">${badgeLabel}</span>
             <button type="button" class="share-icon-btn sm" onclick="shareNewsPostLink(${post.id})" title="Поделиться ссылкой на новость" aria-label="Поделиться"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg></button>
           </div>
         </div>
         ${mediaHtml}
         ${post.caption ? `<div class="news-post-caption">${post.caption}</div>` : ''}
+        ${pollHtml}
         <div class="post-footer">
           ${adminButtonsHtml}
           <div class="news-post-date-right">${displayDate}</div>
@@ -6754,7 +6940,25 @@ window.saveNewsPost = async function() {
   const caption = captionInput ? captionInput.value.trim() : '';
   const files = fileInput && fileInput.files ? Array.from(fileInput.files) : [];
 
-  if (!caption && files.length === 0) return alert('Добавьте текст или выберите файл');
+  const pollEnabled = Boolean(document.getElementById('news-poll-enabled')?.checked);
+  let pollPayload = null;
+  if (pollEnabled) {
+    const q = (document.getElementById('news-poll-question')?.value || '').trim();
+    const opts = Array.from(document.querySelectorAll('#news-poll-options-list .news-poll-opt-input'))
+      .map(el => el.value.trim())
+      .filter(Boolean);
+    if (!q) return alert('Введите вопрос опроса');
+    if (opts.length < 2) return alert('Добавьте минимум 2 варианта ответа для опроса');
+    pollPayload = {
+      question: q,
+      options: opts,
+      multi: Boolean(document.getElementById('news-poll-multi')?.checked),
+      closed: false,
+      votes: {}
+    };
+  }
+
+  if (!caption && files.length === 0 && !pollPayload) return alert('Добавьте текст, выберите файл или прикрепите опрос');
 
   const mediaFiles = await Promise.all(files.map(file => new Promise(resolve => {
     const reader = new FileReader();
@@ -6769,12 +6973,24 @@ window.saveNewsPost = async function() {
   };
 
   const newsRes = await supabaseClient.from('news').insert([newPost]).select('id');
+  const savedPostId = (newsRes?.data && newsRes.data[0]?.id) || newPost.id;
+
+  if (pollPayload) {
+    await loadNewsPollsStore();
+    newsPollsStore[String(savedPostId)] = pollPayload;
+    try {
+      await persistAppSettingJson(NEWS_POLLS_KEY, newsPollsStore);
+    } catch (e) {
+      console.error('Ошибка сохранения опроса:', e);
+    }
+  }
+
   recordStaffAction('news');
   if (document.getElementById('notify-tg-news')?.checked) {
     dispatchTelegramNotification({
       type: 'news',
-      postId: (newsRes?.data && newsRes.data[0]?.id) || null,
-      caption
+      postId: savedPostId || null,
+      caption: caption || (pollPayload ? `Опрос: ${pollPayload.question}` : '')
     });
   }
   await window.fetchNewsPosts();
@@ -6783,11 +6999,16 @@ window.saveNewsPost = async function() {
   if (fileInput) fileInput.value = '';
   const fileNameEl = document.getElementById('news-file-name');
   if (fileNameEl) fileNameEl.textContent = 'Файл не выбран';
+  resetNewsPollBuilder();
 };
 
 window.deleteNewsPost = async function(id) {
   if (!confirm('Удалить эту новость?')) return;
   await supabaseClient.from('news').delete().eq('id', id);
+  if (newsPollsStore[String(id)]) {
+    delete newsPollsStore[String(id)];
+    try { await persistAppSettingJson(NEWS_POLLS_KEY, newsPollsStore); } catch (e) {}
+  }
   recordStaffAction('news');
   await window.fetchNewsPosts();
 };
