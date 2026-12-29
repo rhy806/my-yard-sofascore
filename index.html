@@ -82,6 +82,8 @@
         <div id="interactive-banner-slot-details" class="interactive-banner-slot" style="display:none;"></div>
         <!-- ВИДЖЕТ ГОЛОСОВАНИЯ ЗА ЗОЛОТОЙ МЯЧ -->
         <div id="ballon-dor-widget-details" class="bdo-widget-slot" style="display:none;"></div>
+        <!-- ВИДЖЕТ ГОЛОСОВАНИЯ ИГРОК МЕСЯЦА (POTM) -->
+        <div id="potm-widget-details" class="bdo-widget-slot" style="display:none;"></div>
         <div class="sofa-details-grid">
           <div class="sofa-col-main">
             <div class="sofa-block-header">
@@ -134,6 +136,12 @@
 
       <!-- ВКЛАДКА 3: СОСТАВ -->
       <div id="tab-squad" class="tab-content">
+        <div class="squad-compare-bar">
+          <button type="button" class="squad-compare-trigger" onclick="openPlayerCompareModal()">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
+            <span>Сравнить игроков (H2H)</span>
+          </button>
+        </div>
         <div id="squad-list-container">Загрузка состава...</div>
       </div>
 
@@ -141,6 +149,8 @@
       <div id="tab-top" class="tab-content">
         <!-- ВИДЖЕТ ГОЛОСОВАНИЯ ЗА ЗОЛОТОЙ МЯЧ -->
         <div id="ballon-dor-widget-top" class="bdo-widget-slot" style="display:none;"></div>
+        <!-- ВИДЖЕТ ГОЛОСОВАНИЯ ИГРОК МЕСЯЦА (POTM) -->
+        <div id="potm-widget-top" class="bdo-widget-slot" style="display:none;"></div>
         <div class="sofa-block-header" style="align-items:center;">
           <span class="section-title">Лидеры команды</span>
           <select id="top-season-select" class="season-inline-select" onchange="onTopSeasonFilterChange(this.value)"></select>
@@ -705,6 +715,56 @@
         </div>
       </div>
 
+      <!-- 6.8. ГОЛОСОВАНИЕ «ИГРОК МЕСЯЦА» (POTM) -->
+      <div class="card" id="card-potm-admin">
+        <div class="card-accordion-header" onclick="toggleAccordion('card-potm-admin')">
+          <h4>⭐ Голосование «Игрок месяца» (POTM)</h4>
+          <div class="accordion-icon">▼</div>
+        </div>
+
+        <div class="card-body">
+          <div id="potm-admin-status-banner" class="season-status-banner">Статус: выключено</div>
+
+          <label class="admin-remember-row" style="margin-bottom:10px;">
+            <input type="checkbox" id="potm-admin-enabled">
+            <span>Показывать голосование «Игрок месяца»</span>
+          </label>
+
+          <label class="sofa-field-label" for="potm-admin-club">Для какого состава</label>
+          <select id="potm-admin-club">
+            <option value="both">Оба состава (ФК Яйц и ФК Яйц 2)</option>
+            <option value="main">Только ФК Яйц</option>
+            <option value="second">Только ФК Яйц 2</option>
+          </select>
+
+          <label class="sofa-field-label" for="potm-admin-title">Название / Месяц</label>
+          <input type="text" id="potm-admin-title" placeholder="Игрок месяца — Декабрь 2026">
+
+          <label class="sofa-field-label" for="potm-admin-subtitle">Описание</label>
+          <input type="text" id="potm-admin-subtitle" placeholder="Выберите лучшего игрока месяца">
+
+          <label class="sofa-field-label" for="potm-admin-status">Статус голосования</label>
+          <select id="potm-admin-status">
+            <option value="open">Идёт голосование (открыто)</option>
+            <option value="closed">Завершено (показать итоги)</option>
+          </select>
+
+          <div class="bdo-admin-nominees-head" style="margin-top:10px;">
+            <span class="sofa-field-label" style="margin:0;">Номинанты (<span id="potm-admin-nominees-count">0</span> / 6)</span>
+            <button type="button" class="bdo-admin-auto-btn" onclick="autoSelectTop6PotmNominees()">Авто Топ-6</button>
+          </div>
+          <div id="potm-admin-nominees-list" class="bdo-admin-nominees-grid"></div>
+
+          <div class="sofa-two-inputs" style="margin-top:12px;">
+            <button type="button" class="form-btn" onclick="savePotmSettings()">Сохранить настройки</button>
+            <button type="button" class="form-btn sofa-btn-secondary" onclick="openPotmModal()">Открыть окно</button>
+          </div>
+          <button type="button" class="cancel-btn" style="margin-top:8px;" onclick="resetPotmVotes()">Сбросить голоса месяца</button>
+
+          <div id="potm-admin-votes-summary" class="bdo-admin-votes-summary"></div>
+        </div>
+      </div>
+
       <!-- 7. ВЫДАЧА РОЛЕЙ ПОЛЬЗОВАТЕЛЯМ -->
       <div class="card" id="card-roles-admin">
         <div class="card-accordion-header" onclick="toggleAccordion('card-roles-admin')">
@@ -838,6 +898,8 @@
             </div>
           </div>
 
+          <div class="card sofa-potm-card" id="m-fan-mvp-card" style="display:none;"></div>
+
           <div class="card">
             <div class="sofa-card-title-row">
               <span class="sofa-card-label">⚽ События и голы</span>
@@ -931,6 +993,9 @@
           </button>
           <span class="modal-bar-league">Профиль игрока</span>
           <div class="pp-top-actions">
+            <button type="button" class="share-icon-btn" onclick="openPlayerCompareModal(currentPlayerViewing && currentPlayerViewing.id)" title="Сравнить игрока (H2H)" aria-label="Сравнить">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
+            </button>
             <button type="button" class="share-icon-btn" onclick="shareCurrentPlayerLink()" title="Поделиться ссылкой на игрока" aria-label="Поделиться">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
             </button>
@@ -1008,6 +1073,7 @@
 
           <div id="pp-season-summary-box" style="margin-top:12px;"></div>
           <div id="pp-last12-box" style="margin-top:12px;"></div>
+          <div id="pp-form-chart-box" style="margin-top:12px;"></div>
           <div id="pp-positions-map-box" style="margin-top:12px;"></div>
         </div>
 
@@ -1421,6 +1487,55 @@
         </div>
       </div>
       <div class="sofa-modal-body bdo-modal-body" id="bdo-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- МОДАЛЬНОЕ ОКНО ГОЛОСОВАНИЯ ИГРОК МЕСЯЦА (POTM) -->
+  <div id="potm-modal" class="match-modal" onclick="if(event.target===this) closePotmModal()">
+    <div class="sofa-modal-dialog bdo-modal-dialog">
+      <div class="modal-top-bar">
+        <button class="back-btn" onclick="closePotmModal()" aria-label="Назад">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
+        </button>
+        <div class="modal-bar-center">
+          <span class="modal-bar-league">Игрок месяца (POTM)</span>
+          <span class="modal-bar-sub" id="potm-modal-top-sub">Ежемесячное голосование</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <button type="button" class="share-icon-btn" onclick="sharePotmLink()" title="Поделиться голосованием" aria-label="Поделиться">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+          </button>
+          <button class="modal-close-x" onclick="closePotmModal()" aria-label="Закрыть">✕</button>
+        </div>
+      </div>
+      <div class="sofa-modal-body bdo-modal-body" id="potm-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- МОДАЛЬНОЕ ОКНО СРАВНЕНИЯ ДВУХ ИГРОКОВ (H2H) -->
+  <div id="player-compare-modal" class="match-modal" onclick="if(event.target===this) closePlayerCompareModal()">
+    <div class="sofa-modal-dialog compare-modal-dialog">
+      <div class="modal-top-bar">
+        <button class="back-btn" onclick="closePlayerCompareModal()" aria-label="Назад">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
+        </button>
+        <div class="modal-bar-center">
+          <span class="modal-bar-league">Сравнение игроков (H2H)</span>
+          <span class="modal-bar-sub" id="compare-club-sub">ФК Яйц</span>
+        </div>
+        <button class="modal-close-x" onclick="closePlayerCompareModal()" aria-label="Закрыть">✕</button>
+      </div>
+      <div class="sofa-modal-body" style="padding:14px 16px 24px;">
+        <div class="compare-controls-row">
+          <select id="compare-player-a" onchange="renderPlayerCompareBody()" aria-label="Игрок 1"></select>
+          <span class="compare-vs-pill">VS</span>
+          <select id="compare-player-b" onchange="renderPlayerCompareBody()" aria-label="Игрок 2"></select>
+        </div>
+        <div class="compare-season-row">
+          <select id="compare-season-select" onchange="renderPlayerCompareBody()" aria-label="Сезон"></select>
+        </div>
+        <div id="player-compare-body"></div>
+      </div>
     </div>
   </div>
 

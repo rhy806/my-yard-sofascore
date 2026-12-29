@@ -837,6 +837,7 @@ function switchClub(clubKey, openDetailsTab = false) {
   renderMatchesList();
   renderSquadView();
   renderTopPlayers();
+  if (typeof renderPotmWidgets === 'function') renderPotmWidgets();
 
   if (openDetailsTab) {
     closeAllModals();
@@ -2169,9 +2170,47 @@ function renderMatchesCalendar() {
   `;
 }
 
+let upcomingCountdownTimer = null;
+
+function parseUpcomingMatchTargetDate(match) {
+  if (!match) return null;
+  const ym = parseMatchDateToYM(match.match_date);
+  if (!ym) return null;
+
+  // Ищем время в формате HH:MM в match_date или в score (если там указано время вместо VS)
+  const combined = `${match.match_date || ''} ${match.score || ''}`;
+  const timeMatch = combined.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+  const hh = timeMatch ? Number(timeMatch[1]) : 18;
+  const mm = timeMatch ? Number(timeMatch[2]) : 0;
+  return new Date(ym.year, ym.month, ym.day || 1, hh, mm, 0, 0);
+}
+
+function formatUpcomingCountdownText(targetDate) {
+  if (!targetDate || isNaN(targetDate.getTime())) return '';
+  const diffMs = targetDate.getTime() - Date.now();
+  if (diffMs <= 0) {
+    const absHours = Math.abs(diffMs) / 3600000;
+    return absHours <= 3 ? 'Матч уже идёт!' : 'Матч сегодня';
+  }
+  const totalMin = Math.floor(diffMs / 60000);
+  const days = Math.floor(totalMin / 1440);
+  const hours = Math.floor((totalMin % 1440) / 60);
+  const mins = totalMin % 60;
+  const parts = [];
+  if (days > 0) parts.push(`${days} дн.`);
+  if (hours > 0 || days > 0) parts.push(`${hours} ч.`);
+  parts.push(`${mins} мин.`);
+  return parts.join(' ');
+}
+
 function renderUpcomingWidget() {
   const container = document.getElementById('upcoming-match-widget');
   if (!container) return;
+  if (upcomingCountdownTimer) {
+    clearInterval(upcomingCountdownTimer);
+    upcomingCountdownTimer = null;
+  }
+
   const clubMatches = getMatchesForClub(currentClubKey);
   const upcoming = clubMatches.find(m => m.status && m.status.startsWith('upcoming'));
 
@@ -2185,6 +2224,8 @@ function renderUpcomingWidget() {
   }
 
   const statusTag = upcoming.status === 'upcoming_roster' ? 'Формирование заявки' : 'Стартовый состав';
+  const targetDate = parseUpcomingMatchTargetDate(upcoming);
+  const countdownText = formatUpcomingCountdownText(targetDate);
 
   container.innerHTML = `
     <div class="upcoming-card clickable-card" onclick="openMatchModal(${upcoming.id})">
@@ -2204,8 +2245,26 @@ function renderUpcomingWidget() {
           <div class="upcoming-team-name">${upcoming.team2 || 'Соперник'}</div>
         </div>
       </div>
+      ${countdownText ? `
+        <div class="upcoming-countdown-bar">
+          <span class="upcoming-countdown-label">До матча:</span>
+          <span class="upcoming-countdown-value" id="upcoming-countdown-val">${countdownText}</span>
+        </div>
+      ` : ''}
     </div>
   `;
+
+  if (targetDate) {
+    upcomingCountdownTimer = setInterval(() => {
+      const el = document.getElementById('upcoming-countdown-val');
+      if (!el) {
+        clearInterval(upcomingCountdownTimer);
+        upcomingCountdownTimer = null;
+        return;
+      }
+      el.textContent = formatUpcomingCountdownText(targetDate);
+    }, 30000);
+  }
 }
 
 function renderTeamFormWidget() {
@@ -2803,6 +2862,7 @@ function openMatchModal(matchId) {
   resetMatchMediaEditor();
   matchMediaPosts = [];
   renderMatchMvpCard(match);
+  renderMatchFanMvpCard(match);
   renderMatchGoalsTimeline(match);
   selectLineupTeam(1);
 
@@ -3716,6 +3776,7 @@ function openPlayerProfile(player) {
 
   renderPlayerCareer(player);
   renderPlayerLast12Months(player);
+  renderPlayerFormChart(player);
   renderPlayerPositionsMap(player);
   renderPlayerTrophies(player);
   renderPlayerMatchesHistory(player);
@@ -3830,9 +3891,9 @@ function getPlayerMatchRatingFromLineups(match, playerName) {
 }
 
 function buildAwardExtraHtml(player, t, meta) {
-  // 1. Для награды MVP — все официальные матчи, где этот игрок получил MVP (без товарищеских)
+  // 1. Для награды MVP — все матчи (включая товарищеские), где этот игрок получил MVP
   if (t.icon === '⭐' || meta.raceKey === 'mvp') {
-    const mvpMatches = allMatches.filter(m => m.status === 'finished' && m.best_player && isSamePlayerName(m.best_player, player.name));
+    const mvpMatches = allMatches.filter(m => (m.status === 'finished' || m.status === 'friendly') && m.best_player && isSamePlayerName(m.best_player, player.name));
     if (mvpMatches.length === 0) {
       return `
         <div class="award-extra-section">
@@ -3847,11 +3908,12 @@ function buildAwardExtraHtml(player, t, meta) {
       const ratBadge = (pRat !== null && !isNaN(pRat))
         ? `<span class="sofa-rating-chip" style="background:${getRatingColor(pRat)};">${formatMatchRating(pRat)}</span>`
         : '';
+      const friendlyMark = m.status === 'friendly' ? ' • Товар.' : '';
       return `
         <div class="player-match-card" onclick="openMatchModal(${m.id})">
           <div class="pm-top-row">
             <span>${m.match_date || ''}</span>
-            <span style="color:var(--brand-text); font-weight:700;">⭐ MVP матча</span>
+            <span style="color:var(--brand-text); font-weight:700;">⭐ MVP матча${friendlyMark}</span>
           </div>
           <div class="pm-body-row">
             <div class="pm-teams-text">${m.team1 || 'Команда 1'} — ${m.team2 || 'Команда 2'}</div>
@@ -7129,6 +7191,8 @@ window.addEventListener('DOMContentLoaded', () => {
     handleDeepLinkOnLoad();
     renderBallonDorWidgets();
     syncBallonDorAdminForm();
+    renderPotmWidgets();
+    syncPotmAdminForm();
     return loadSeasonsConfig();
   });
   loadMatches().then(() => handleDeepLinkOnLoad());
@@ -7143,6 +7207,8 @@ window.addEventListener('DOMContentLoaded', () => {
   initInteractiveBannerAdminListeners();
   loadSquadTeamsMap();
   loadBallonDorData();
+  loadPotmData();
+  loadMatchFanMvpVotes();
   loadAndMaybeShowPopupNews();
   loadTgBotUsername();
   loadUserRoles();
@@ -9300,6 +9366,8 @@ function getDeepLinkParams() {
   if (startParam && !matchId && !playerId && !newsId && !tabId) {
     if (startParam === 'ballondor') {
       tabId = 'ballondor';
+    } else if (startParam === 'potm') {
+      tabId = 'potm';
     } else if (startParam.startsWith('matchmedia_')) {
       const parts = startParam.slice(11).split('_');
       matchId = parts[0];
@@ -9334,6 +9402,11 @@ async function handleDeepLinkOnLoad() {
   if (urlParams.get('ballondor') === '1' || tabId === 'ballondor') {
     deepLinkHandled = true;
     openBallonDorModal();
+    return;
+  }
+  if (urlParams.get('potm') === '1' || tabId === 'potm') {
+    deepLinkHandled = true;
+    openPotmModal();
     return;
   }
 
@@ -10116,6 +10189,7 @@ function syncAdminCardsByPermissions() {
   cardDisplay('card-popup-news-admin', canPopup);
   cardDisplay('card-banner-admin', canPopup);
   cardDisplay('card-ballon-dor-admin', canTrophies || canPopup);
+  cardDisplay('card-potm-admin', canTrophies || canPopup);
   cardDisplay('card-roles-admin', canRoles);
   cardDisplay('card-all-accounts-admin', canRoles);
 
@@ -10855,5 +10929,1010 @@ function triggerMatchTelegramNotification({ matchId, status, team1, team2, score
       matchDate,
       players: Array.from(playersMap.values())
     });
+  }
+}
+
+/* ==========================================================================
+   1. ГРАФИК ФОРМЫ ИГРОКА (SVG LINE CHART В ПРОФИЛЕ С ВЕРТИКАЛЬНЫМ РАЗБОРОМ)
+   ========================================================================== */
+function buildFormChartBreakdown(statsObj) {
+  const s = statsObj || {};
+  const raw = [
+    { name: 'Голы',         count: Number(s.goals || 0),                 weight:  0.5 },
+    { name: 'Ассисты',      count: Number(s.assists || 0),               weight:  0.3 },
+    { name: 'Сейвы',        count: Number(s.saves || 0),                 weight:  0.3 },
+    { name: 'Защита',       count: Number(s.defsaves || s.tackles || 0), weight:  0.2 },
+    { name: 'Промахи',      count: Number(s.misses || 0),                weight: -0.3 },
+    { name: 'Привозы',      count: Number(s.bringing || s.badPasses || 0), weight: -0.5 },
+    { name: 'Фол (штр.)',   count: Number(s.fkFouls || 0),               weight: -0.2 },
+    { name: 'Фол (пен.)',   count: Number(s.penFouls || 0),              weight: -0.4 },
+    { name: 'Пропущ. голы', count: Number(s.conceded || 0),              weight: -0.4 }
+  ];
+  return raw.filter(it => it.count > 0).map(it => ({
+    ...it,
+    delta: Math.round(it.count * it.weight * 10) / 10
+  }));
+}
+
+function renderPlayerFormChart(player) {
+  const box = document.getElementById('pp-form-chart-box');
+  if (!box || !player) return;
+
+  const includeFriendlies = doesPlayerCountFriendlies(player);
+  const points = [];
+
+  allMatches
+    .filter(m => m.status === 'finished' || (includeFriendlies && m.status === 'friendly'))
+    .forEach(match => {
+      const ym = parseMatchDateToYM(match.match_date);
+      for (const tNum of [1, 2]) {
+        const lineup = normalizeLineupChanges(getParsedLineupForMatch(match, tNum));
+        const xi = lineup.startingXI || [];
+        let pIdx = xi.findIndex(pl => isSamePlayerName(pl.name, player.name));
+        let phaseIdx = 0;
+        let pl = pIdx >= 0 ? xi[pIdx] : null;
+        if (!pl && Array.isArray(lineup.changes)) {
+          for (let ci = 0; ci < lineup.changes.length; ci++) {
+            const chPlayers = lineup.changes[ci]?.players || [];
+            const idx2 = chPlayers.findIndex(x => isSamePlayerName(x.name, player.name));
+            if (idx2 >= 0) {
+              pl = chPlayers[idx2];
+              pIdx = idx2;
+              phaseIdx = ci + 1;
+              break;
+            }
+          }
+        }
+        if (pl) {
+          const r = (pl.rating !== undefined && pl.rating !== null) ? parseFloat(pl.rating) : 6.0;
+          if (!isNaN(r)) {
+            const sortTs = ym ? new Date(ym.year, ym.month, ym.day || 1).getTime() : 0;
+            const shortDate = ym ? `${String(ym.day || 1).padStart(2, '0')}.${String(ym.month + 1).padStart(2, '0')}` : '';
+            points.push({
+              rating: Math.max(2, Math.min(10, r)),
+              matchId: match.id,
+              teamNum: tNum,
+              playerIdx: pIdx,
+              phaseIdx,
+              sortTs,
+              shortDate,
+              fullDate: match.match_date || '',
+              isFriendly: match.status === 'friendly',
+              breakdown: buildFormChartBreakdown(pl.stats),
+              label: `${match.team1 || ''} ${match.score || ''} ${match.team2 || ''}`.trim()
+            });
+          }
+          break;
+        }
+      }
+    });
+
+  if (points.length < 2) {
+    box.innerHTML = '';
+    return;
+  }
+
+  // Хронологический порядок, последние 12 матчей
+  points.sort((a, b) => a.sortTs - b.sortTs);
+  const recent = points.slice(-12);
+
+  const W = 360, H = 138;
+  const padL = 28, padR = 14, padT = 18, padB = 26;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  const minR = Math.max(2, Math.floor(Math.min(...recent.map(p => p.rating), 5.5)));
+  const maxR = 10;
+  const yFor = (val) => padT + plotH - ((val - minR) / (maxR - minR || 1)) * plotH;
+  const xFor = (i) => padL + (recent.length === 1 ? plotW / 2 : (i / (recent.length - 1)) * plotW);
+
+  const coords = recent.map((p, i) => ({ ...p, cx: xFor(i), cy: yFor(p.rating) }));
+
+  // Плавная кубическая кривая Безье (Catmull-Rom)
+  let pathD = `M ${coords[0].cx.toFixed(1)} ${coords[0].cy.toFixed(1)}`;
+  for (let i = 0; i < coords.length - 1; i++) {
+    const p0 = coords[Math.max(0, i - 1)];
+    const p1 = coords[i];
+    const p2 = coords[i + 1];
+    const p3 = coords[Math.min(coords.length - 1, i + 2)];
+    const cp1x = p1.cx + (p2.cx - p0.cx) / 6;
+    const cp1y = Math.max(padT, Math.min(padT + plotH, p1.cy + (p2.cy - p0.cy) / 6));
+    const cp2x = p2.cx - (p3.cx - p1.cx) / 6;
+    const cp2y = Math.max(padT, Math.min(padT + plotH, p2.cy - (p3.cy - p1.cy) / 6));
+    pathD += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.cx.toFixed(1)} ${p2.cy.toFixed(1)}`;
+  }
+
+  const gridLevels = [minR, Math.round(((minR + maxR) / 2) * 10) / 10, maxR];
+  const gridHtml = gridLevels.map(lv => {
+    const y = yFor(lv).toFixed(1);
+    return `
+      <line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="var(--border-subtle)" stroke-dasharray="3 3" stroke-width="1"/>
+      <text x="${padL - 5}" y="${Number(y) + 3}" text-anchor="end" fill="var(--hint)" font-size="9.5" font-weight="700">${lv.toFixed(1)}</text>
+    `;
+  }).join('');
+
+  const stepLabel = recent.length > 7 ? 2 : 1;
+  const dotsHtml = coords.map((pt, i) => {
+    const col = getRatingColor(pt.rating);
+    const showDate = (i % stepLabel === 0) || i === coords.length - 1;
+    return `
+      <g class="pp-form-chart-point" data-idx="${i}">
+        <circle class="pp-fc-dot" data-idx="${i}" cx="${pt.cx.toFixed(1)}" cy="${pt.cy.toFixed(1)}" r="4.5" fill="${col}" stroke="var(--card-bg)" stroke-width="1.8"/>
+        <text x="${pt.cx.toFixed(1)}" y="${(pt.cy - 8).toFixed(1)}" text-anchor="middle" fill="var(--text)" font-size="9.5" font-weight="800">${formatMatchRating(pt.rating)}</text>
+        ${showDate && pt.shortDate ? `<text x="${pt.cx.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="var(--hint)" font-size="8.5" font-weight="700">${pt.shortDate}</text>` : ''}
+      </g>
+    `;
+  }).join('');
+
+  const avgVal = (recent.reduce((s, p) => s + p.rating, 0) / recent.length).toFixed(2);
+
+  box.innerHTML = `
+    <div class="pp-form-chart-card">
+      <div class="pp-form-chart-head">
+        <span class="pp-form-chart-title">График формы</span>
+        <span class="pp-form-chart-sub">Последние ${recent.length} ${pluralizeRu(recent.length, 'матч', 'матча', 'матчей')} • ср. ${avgVal}</span>
+      </div>
+      <div class="pp-form-chart-stage">
+        <svg class="pp-form-chart-svg" id="pp-fc-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">
+          ${gridHtml}
+          <line id="pp-fc-crosshair" x1="0" y1="${padT}" x2="0" y2="${padT + plotH}" stroke="var(--brand)" stroke-width="1.4" stroke-dasharray="3 3" opacity="0" pointer-events="none"/>
+          <path d="${pathD}" fill="none" stroke="var(--brand)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+          ${dotsHtml}
+          <rect id="pp-fc-hit" x="${padL - 8}" y="0" width="${plotW + 16}" height="${H}" fill="transparent" style="cursor:pointer;"/>
+        </svg>
+        <div class="pp-fc-tooltip" id="pp-fc-tooltip"></div>
+      </div>
+    </div>
+  `;
+
+  const svg = document.getElementById('pp-fc-svg');
+  const hit = document.getElementById('pp-fc-hit');
+  const crosshair = document.getElementById('pp-fc-crosshair');
+  const tooltip = document.getElementById('pp-fc-tooltip');
+  if (!svg || !hit || !crosshair || !tooltip) return;
+
+  let activeIdx = -1;
+
+  const findNearestIndex = (clientX) => {
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width) return 0;
+    const svgX = ((clientX - rect.left) / rect.width) * W;
+    let bestI = 0;
+    let bestD = Infinity;
+    coords.forEach((pt, i) => {
+      const d = Math.abs(pt.cx - svgX);
+      if (d < bestD) { bestD = d; bestI = i; }
+    });
+    return bestI;
+  };
+
+  const showPointBreakdown = (idx) => {
+    const pt = coords[idx];
+    if (!pt) return;
+    activeIdx = idx;
+
+    crosshair.setAttribute('x1', pt.cx.toFixed(1));
+    crosshair.setAttribute('x2', pt.cx.toFixed(1));
+    crosshair.setAttribute('opacity', '0.9');
+
+    svg.querySelectorAll('.pp-fc-dot').forEach(dot => {
+      const isAct = Number(dot.dataset.idx) === idx;
+      dot.setAttribute('r', isAct ? '6.5' : '4.5');
+      dot.setAttribute('stroke-width', isAct ? '2.4' : '1.8');
+    });
+
+    const itemsHtml = [
+      `<span class="pp-fc-tt-chip">База: <strong>6.0</strong></span>`,
+      ...pt.breakdown.map(it => {
+        const cls = it.delta >= 0 ? 'pos' : 'neg';
+        const sign = it.delta >= 0 ? '+' : '';
+        return `<span class="pp-fc-tt-chip ${cls}">${it.name} ×${it.count} <strong>(${sign}${it.delta.toFixed(1)})</strong></span>`;
+      })
+    ].join('');
+
+    tooltip.innerHTML = `
+      <div class="pp-fc-tt-head">
+        <div style="min-width:0; flex:1;">
+          <div class="pp-fc-tt-match">${escapeAttr(pt.label)}${pt.isFriendly ? ' (ТМ)' : ''}</div>
+          <div class="pp-fc-tt-date">${escapeAttr(pt.fullDate)}</div>
+        </div>
+        <span class="sofa-rating-chip" style="background:${getRatingColor(pt.rating)};">${formatMatchRating(pt.rating)}</span>
+      </div>
+      <div class="pp-fc-tt-items">${itemsHtml}</div>
+    `;
+    tooltip.classList.add('visible');
+  };
+
+  const hidePointBreakdown = () => {
+    activeIdx = -1;
+    crosshair.setAttribute('opacity', '0');
+    svg.querySelectorAll('.pp-fc-dot').forEach(dot => {
+      dot.setAttribute('r', '4.5');
+      dot.setAttribute('stroke-width', '1.8');
+    });
+    tooltip.classList.remove('visible');
+  };
+
+  hit.addEventListener('mousemove', (e) => {
+    showPointBreakdown(findNearestIndex(e.clientX));
+  });
+  hit.addEventListener('mouseleave', hidePointBreakdown);
+  hit.addEventListener('click', (e) => {
+    const idx = findNearestIndex(e.clientX);
+    const pt = coords[idx];
+    if (pt) openMatchBreakdownFromProfileTile(pt.matchId, pt.teamNum, pt.playerIdx, pt.phaseIdx);
+  });
+  hit.addEventListener('touchstart', (e) => {
+    if (e.touches && e.touches[0]) showPointBreakdown(findNearestIndex(e.touches[0].clientX));
+  }, { passive: true });
+  hit.addEventListener('touchmove', (e) => {
+    if (e.touches && e.touches[0]) showPointBreakdown(findNearestIndex(e.touches[0].clientX));
+  }, { passive: true });
+}
+
+/* ==========================================================================
+   2. СРАВНЕНИЕ ДВУХ ИГРОКОВ (H2H / COMPARE)
+   ========================================================================== */
+function openPlayerCompareModal(preselectPlayerId = null) {
+  const squad = getSquadForClub(currentClubKey);
+  if (squad.length < 2) {
+    alert('Для сравнения нужно минимум 2 игрока в составе.');
+    return;
+  }
+
+  const selA = document.getElementById('compare-player-a');
+  const selB = document.getElementById('compare-player-b');
+  const selSeason = document.getElementById('compare-season-select');
+  const subEl = document.getElementById('compare-club-sub');
+  if (subEl) subEl.textContent = (CLUB_CONFIG[currentClubKey] || CLUB_CONFIG.main).name;
+
+  const optsHtml = squad.map(p => `<option value="${p.id}">${p.number ? '#' + p.number + ' ' : ''}${escapeAttr(p.name)}</option>`).join('');
+  if (selA) selA.innerHTML = optsHtml;
+  if (selB) selB.innerHTML = optsHtml;
+
+  const firstId = preselectPlayerId && squad.some(p => String(p.id) === String(preselectPlayerId))
+    ? String(preselectPlayerId)
+    : String(squad[0].id);
+  const secondPlayer = squad.find(p => String(p.id) !== firstId) || squad[1];
+
+  if (selA) selA.value = firstId;
+  if (selB) selB.value = String(secondPlayer.id);
+
+  if (selSeason) {
+    const activeSeason = getActiveSeasonName();
+    const seasons = (typeof getAllKnownSeasons === 'function') ? getAllKnownSeasons() : [activeSeason];
+    const uniqueSeasons = Array.from(new Set([activeSeason, ...seasons].filter(Boolean)));
+    selSeason.innerHTML = uniqueSeasons.map(s => `<option value="${escapeAttr(s)}">Сезон ${escapeAttr(s)}</option>`).join('') +
+      `<option value="all">Все сезоны</option>`;
+    selSeason.value = activeSeason;
+  }
+
+  renderPlayerCompareBody();
+  const modal = document.getElementById('player-compare-modal');
+  if (modal) {
+    modal.style.zIndex = ++modalZCounter;
+    modal.classList.add('active');
+    syncBodyModalLock();
+  }
+}
+
+function closePlayerCompareModal() {
+  const modal = document.getElementById('player-compare-modal');
+  if (modal) modal.classList.remove('active');
+  syncBodyModalLock();
+}
+
+function getCompareMetricsForPlayer(player, seasonFilter) {
+  const sum = getPlayerSeasonSummary(player, seasonFilter) || { mp: 0, gls: 0, ast: 0, sv: 0, avgRating: 0 };
+  const def = getPlayerDefensiveActions(player, seasonFilter);
+  const trophies = parsePlayerTrophies(player).reduce((acc, t) => acc + Math.max(1, parseInt(t.count || 1, 10)), 0);
+  const mvps = allMatches.filter(m => {
+    if (m.status !== 'finished' && m.status !== 'friendly') return false;
+    if (seasonFilter !== 'all') {
+      const ms = String(m.season || ((m.match_date || '').match(/\d{4}/)?.[0]) || '2026');
+      if (ms !== String(seasonFilter)) return false;
+    }
+    return m.best_player && isSamePlayerName(m.best_player, player.name);
+  }).length;
+
+  return {
+    rating: sum.avgRating ? Number(sum.avgRating) : 0,
+    mp: sum.mp || 0,
+    gls: sum.gls || 0,
+    ast: sum.ast || 0,
+    ga: (sum.gls || 0) + (sum.ast || 0),
+    def: def || 0,
+    sv: sum.sv || 0,
+    mvps,
+    trophies
+  };
+}
+
+function renderPlayerCompareBody() {
+  const body = document.getElementById('player-compare-body');
+  const idA = document.getElementById('compare-player-a')?.value;
+  const idB = document.getElementById('compare-player-b')?.value;
+  const season = document.getElementById('compare-season-select')?.value || getActiveSeasonName();
+  if (!body) return;
+
+  const pA = allSquad.find(p => String(p.id) === String(idA));
+  const pB = allSquad.find(p => String(p.id) === String(idB));
+  if (!pA || !pB) {
+    body.innerHTML = '<div class="empty-card-placeholder">Выберите двух игроков для сравнения</div>';
+    return;
+  }
+
+  const mA = getCompareMetricsForPlayer(pA, season);
+  const mB = getCompareMetricsForPlayer(pB, season);
+
+  const metricsConfig = [
+    { key: 'rating',   label: 'Средний рейтинг', fmt: v => v > 0 ? v.toFixed(2) : '—' },
+    { key: 'mp',       label: 'Матчи',           fmt: v => String(v) },
+    { key: 'gls',      label: 'Голы',            fmt: v => String(v) },
+    { key: 'ast',      label: 'Ассисты',         fmt: v => String(v) },
+    { key: 'ga',       label: 'Гол + Пас',       fmt: v => String(v) },
+    { key: 'def',      label: 'Защита',          fmt: v => String(v) },
+    { key: 'sv',       label: 'Сейвы',           fmt: v => String(v) },
+    { key: 'mvps',     label: 'MVP матча',       fmt: v => String(v) },
+    { key: 'trophies', label: 'Награды',         fmt: v => String(v) }
+  ];
+
+  const renderHeadBox = (p, m) => {
+    const safeName = p.name.replace(/'/g, "\\'");
+    const pos = getPlayerPositionsString(p).split(',').slice(0, 2).join(', ');
+    return `
+      <div class="compare-player-box" onclick="closePlayerCompareModal(); openPlayerProfileByName('${safeName}')">
+        <div class="compare-player-avatar">${renderAvatarInner(p.photo_url, p.number || '•')}</div>
+        <div class="compare-player-name">${escapeAttr(p.name)}</div>
+        <div class="compare-player-meta">${p.number ? '#' + p.number + ' • ' : ''}${escapeAttr(pos)}</div>
+        ${m.rating > 0 ? `<span class="sofa-rating-chip" style="margin-top:6px; background:${getRatingColor(m.rating)};">${m.rating.toFixed(2)}</span>` : ''}
+      </div>
+    `;
+  };
+
+  const rowsHtml = metricsConfig.map(cfg => {
+    const vA = mA[cfg.key] || 0;
+    const vB = mB[cfg.key] || 0;
+    const maxV = Math.max(vA, vB, 1);
+    const pctA = vA > 0 ? Math.max(8, Math.round((vA / maxV) * 100)) : 0;
+    const pctB = vB > 0 ? Math.max(8, Math.round((vB / maxV) * 100)) : 0;
+    const winA = vA > vB;
+    const winB = vB > vA;
+    return `
+      <div class="compare-metric-row">
+        <div class="compare-metric-top">
+          <span class="compare-metric-val left ${winA ? 'winner' : ''}">${cfg.fmt(vA)}</span>
+          <span class="compare-metric-lbl">${cfg.label}</span>
+          <span class="compare-metric-val right ${winB ? 'winner' : ''}">${cfg.fmt(vB)}</span>
+        </div>
+        <div class="compare-bars-pair">
+          <div class="compare-bar-track left"><div class="compare-bar-fill ${winA ? 'winner' : ''}" style="width:${pctA}%;"></div></div>
+          <div class="compare-bar-track right"><div class="compare-bar-fill ${winB ? 'winner' : ''}" style="width:${pctB}%;"></div></div>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  body.innerHTML = `
+    <div class="compare-players-head">
+      ${renderHeadBox(pA, mA)}
+      ${renderHeadBox(pB, mB)}
+    </div>
+    ${rowsHtml}
+  `;
+}
+
+/* ==========================================================================
+   3. ГОЛОСОВАНИЕ ЗА FAN MVP В МАТЧ-ЦЕНТРЕ
+   ========================================================================== */
+const MATCH_FAN_MVP_KEY = 'match_fan_mvp_votes';
+let matchFanMvpStore = {}; // { "<matchId>": { "<tgUserId>": "Player Name" } }
+let matchFanMvpBusy = false;
+
+async function loadMatchFanMvpVotes() {
+  try {
+    const { data } = await _supabase.from('app_settings').select('value').eq('key', MATCH_FAN_MVP_KEY);
+    if (Array.isArray(data) && data.length > 0 && data[0].value) {
+      const parsed = JSON.parse(data[0].value);
+      if (parsed && typeof parsed === 'object') matchFanMvpStore = parsed;
+    }
+  } catch (e) {}
+  if (currentMatchObject && document.getElementById('match-details-modal')?.classList.contains('active')) {
+    renderMatchFanMvpCard(currentMatchObject);
+  }
+}
+
+function getFanMvpCandidatesForMatch(match) {
+  const namesMap = new Map();
+  for (const tNum of [1, 2]) {
+    const lObj = normalizeLineupChanges(getParsedLineupForMatch(match, tNum));
+    (lObj.startingXI || []).forEach(pl => {
+      const nm = String(pl?.name || '').trim();
+      if (!nm || /^Игрок\s*\d*$/i.test(nm) || nm === 'Вратарь') return;
+      const key = nm.toLowerCase();
+      if (!namesMap.has(key)) {
+        const sp = findSquadPlayerByName(nm);
+        namesMap.set(key, {
+          name: sp ? sp.name : nm,
+          photoUrl: sp?.photo_url || pl.photo_url || '',
+          num: sp?.number || pl.num || '',
+          rating: (pl.rating !== undefined && pl.rating !== null) ? parseFloat(pl.rating) : null
+        });
+      }
+    });
+  }
+  return Array.from(namesMap.values());
+}
+
+function renderMatchFanMvpCard(match) {
+  const card = document.getElementById('m-fan-mvp-card');
+  if (!card) return;
+
+  if (!match || (match.status && match.status.startsWith('upcoming'))) {
+    card.style.display = 'none';
+    card.innerHTML = '';
+    return;
+  }
+
+  const candidates = getFanMvpCandidatesForMatch(match);
+  if (candidates.length === 0) {
+    card.style.display = 'none';
+    card.innerHTML = '';
+    return;
+  }
+
+  card.style.display = 'block';
+  const matchVotes = matchFanMvpStore[String(match.id)] || {};
+  const counts = {};
+  let total = 0;
+  Object.values(matchVotes).forEach(pName => {
+    if (!pName) return;
+    counts[pName] = (counts[pName] || 0) + 1;
+    total++;
+  });
+
+  const user = (typeof getCurrentTelegramUser === 'function') ? getCurrentTelegramUser() : null;
+  const uid = user && user.id ? String(user.id) : null;
+  const myChoice = uid ? (matchVotes[uid] || null) : null;
+
+  const sorted = candidates.map(c => {
+    const v = counts[c.name] || 0;
+    const pct = total > 0 ? Math.round((v / total) * 100) : 0;
+    return { ...c, votes: v, pct };
+  }).sort((a, b) => (b.votes - a.votes) || ((b.rating || 0) - (a.rating || 0)));
+
+  const leader = total > 0 ? sorted[0] : null;
+  const leaderHtml = leader
+    ? `
+      <div class="fan-mvp-leader-row">
+        <div style="display:flex; align-items:center; gap:10px; min-width:0;">
+          <div class="player-avatar" style="width:40px; height:40px;">${renderAvatarInner(leader.photoUrl, leader.num || '★')}</div>
+          <div style="min-width:0;">
+            <div style="font-weight:800; font-size:14px; color:var(--text);">${escapeAttr(leader.name)}</div>
+            <div style="font-size:11.5px; color:var(--text-secondary); font-weight:600;">${leader.votes} ${pluralizeRu(leader.votes, 'голос', 'голоса', 'голосов')} (${leader.pct}%) из ${total}</div>
+          </div>
+        </div>
+        <span class="sofa-potm-tag">Лидер</span>
+      </div>
+    `
+    : `<div style="font-size:12px; color:var(--hint); margin-bottom:10px;">Пока никто не проголосовал — выберите лучшего игрока матча!</div>`;
+
+  const rowsHtml = sorted.map(c => {
+    const isPicked = myChoice && isSamePlayerName(myChoice, c.name);
+    const safeName = c.name.replace(/'/g, "\\'");
+    return `
+      <div class="fan-mvp-row ${isPicked ? 'picked' : ''}" onclick="castMatchFanMvpVote(${match.id}, '${safeName}')">
+        <div class="player-avatar" style="width:32px; height:32px; font-size:12px;">${renderAvatarInner(c.photoUrl, c.num || '•')}</div>
+        <div class="fan-mvp-info">
+          <div class="fan-mvp-name-line">
+            <span>${escapeAttr(c.name)}${isPicked ? ' ✓' : ''}</span>
+            <span class="fan-mvp-pct">${c.votes > 0 ? `${c.votes} (${c.pct}%)` : (c.rating ? formatMatchRating(c.rating) : '')}</span>
+          </div>
+          <div class="fan-mvp-bar"><div class="fan-mvp-bar-fill" style="width:${c.pct}%;"></div></div>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  card.innerHTML = `
+    <div class="sofa-card-title-row">
+      <span class="sofa-card-label">Выбор болельщиков (Fan MVP)</span>
+      <span class="sofa-block-sub">Голосов: ${total}</span>
+    </div>
+    ${leaderHtml}
+    <details ${!myChoice ? 'open' : ''}>
+      <summary style="cursor:pointer; font-size:12px; font-weight:800; color:var(--brand-text); margin-bottom:8px;">
+        ${myChoice ? `Ваш голос: ${escapeAttr(myChoice)} (нажмите, чтобы изменить или отменить)` : 'Проголосовать за игрока матча'}
+      </summary>
+      <div class="fan-mvp-candidates">${rowsHtml}</div>
+    </details>
+  `;
+}
+
+async function castMatchFanMvpVote(matchId, playerName) {
+  if (matchFanMvpBusy) return;
+  const user = (typeof getCurrentTelegramUser === 'function') ? getCurrentTelegramUser() : null;
+  if (!user || !user.id) {
+    closeMatchModal();
+    switchMainTab('profile', document.getElementById('profile-nav-btn'));
+    showShareToast('Войдите через Telegram, чтобы голосовать за MVP');
+    return;
+  }
+
+  matchFanMvpBusy = true;
+  try {
+    await loadMatchFanMvpVotes();
+    const mid = String(matchId);
+    const uid = String(user.id);
+    if (!matchFanMvpStore[mid] || typeof matchFanMvpStore[mid] !== 'object') {
+      matchFanMvpStore[mid] = {};
+    }
+
+    if (matchFanMvpStore[mid][uid] === playerName) {
+      delete matchFanMvpStore[mid][uid];
+      showShareToast('Голос за Fan MVP отменён');
+    } else {
+      matchFanMvpStore[mid][uid] = playerName;
+      showShareToast(`Вы проголосовали за ${playerName}!`);
+    }
+
+    await persistAppSettingJson(MATCH_FAN_MVP_KEY, matchFanMvpStore);
+    if (currentMatchObject && String(currentMatchObject.id) === mid) {
+      renderMatchFanMvpCard(currentMatchObject);
+    }
+  } catch (e) {
+    alert('Ошибка сохранения голоса: ' + (e.message || e));
+  } finally {
+    matchFanMvpBusy = false;
+  }
+}
+
+/* ==========================================================================
+   4. ГОЛОСОВАНИЕ «ИГРОК МЕСЯЦА» (POTM)
+   ========================================================================== */
+const POTM_CONFIG_KEY = 'potm_config';
+const POTM_VOTES_KEY = 'potm_votes';
+const POTM_MAX_NOMINEES = 6;
+
+let potmConfig = {
+  id: 'default',
+  enabled: false,
+  club: 'both', // 'both' | 'main' | 'second'
+  title: 'Игрок месяца',
+  subtitle: 'Выберите лучшего игрока по итогам месяца',
+  status: 'open',
+  nominees: []
+};
+let potmVotesStore = { pollId: 'default', votes: {} };
+let potmVotingBusy = false;
+
+function getPotmNomineePlayers() {
+  if (!Array.isArray(potmConfig.nominees)) return [];
+  return potmConfig.nominees
+    .map(nid => allSquad.find(x => String(x.id) === String(nid)))
+    .filter(Boolean);
+}
+
+function getPotmVoteStats() {
+  const votesMap = (potmVotesStore && potmVotesStore.votes) ? potmVotesStore.votes : {};
+  const counts = {};
+  let total = 0;
+  Object.values(votesMap).forEach(entry => {
+    if (!entry || entry.playerId === undefined) return;
+    const k = String(entry.playerId);
+    counts[k] = (counts[k] || 0) + 1;
+    total++;
+  });
+  return { counts, total, votesMap };
+}
+
+function getCurrentUserPotmVote() {
+  const user = (typeof getCurrentTelegramUser === 'function') ? getCurrentTelegramUser() : null;
+  if (!user || !user.id) return null;
+  return (potmVotesStore?.votes || {})[String(user.id)] || null;
+}
+
+async function fetchPotmVotesFresh() {
+  try {
+    const { data } = await _supabase.from('app_settings').select('value').eq('key', POTM_VOTES_KEY);
+    if (Array.isArray(data) && data.length > 0 && data[0].value) {
+      const parsed = JSON.parse(data[0].value);
+      if (parsed && typeof parsed === 'object') {
+        potmVotesStore = { pollId: parsed.pollId || potmConfig.id || 'default', votes: parsed.votes || {} };
+      }
+    }
+  } catch (e) {}
+  return potmVotesStore;
+}
+
+async function loadPotmData() {
+  try {
+    const { data } = await _supabase
+      .from('app_settings')
+      .select('key, value')
+      .in('key', [POTM_CONFIG_KEY, POTM_VOTES_KEY]);
+    (data || []).forEach(row => {
+      if (!row || !row.value) return;
+      try {
+        const parsed = JSON.parse(row.value);
+        if (row.key === POTM_CONFIG_KEY && parsed) potmConfig = { ...potmConfig, ...parsed };
+        else if (row.key === POTM_VOTES_KEY && parsed) potmVotesStore = { pollId: parsed.pollId || 'default', votes: parsed.votes || {} };
+      } catch (e) {}
+    });
+  } catch (e) {}
+
+  renderPotmWidgets();
+  syncPotmAdminForm();
+  if (document.getElementById('potm-modal')?.classList.contains('active')) {
+    renderPotmModalBody();
+  }
+}
+
+function renderPotmWidgets() {
+  const slots = [
+    document.getElementById('potm-widget-details'),
+    document.getElementById('potm-widget-top')
+  ].filter(Boolean);
+
+  const nominees = getPotmNomineePlayers();
+  const visibleForClub = potmConfig.club === 'both' || potmConfig.club === currentClubKey;
+  if (!potmConfig.enabled || !visibleForClub || nominees.length === 0) {
+    slots.forEach(s => { s.innerHTML = ''; s.style.display = 'none'; });
+    return;
+  }
+
+  const { total } = getPotmVoteStats();
+  const myVote = getCurrentUserPotmVote();
+  const myPlayer = myVote ? allSquad.find(p => String(p.id) === String(myVote.playerId)) : null;
+  const isClosed = potmConfig.status === 'closed';
+  const mvpIconSrc = (typeof AWARD_TROPHY_IMAGES !== 'undefined' && AWARD_TROPHY_IMAGES['⭐']) ? AWARD_TROPHY_IMAGES['⭐'] : '';
+
+  const html = `
+    <div class="bdo-widget-card potm-widget-card" onclick="openPotmModal()">
+      <div class="bdo-widget-trophy">
+        ${mvpIconSrc ? `<img src="${mvpIconSrc}" alt="POTM">` : '⭐'}
+      </div>
+      <div class="bdo-widget-info">
+        <div class="bdo-widget-kicker potm-widget-kicker ${isClosed ? 'closed' : ''}">${isClosed ? 'ИТОГИ МЕСЯЦА' : 'ИГРОК МЕСЯЦА • POTM'}</div>
+        <div class="bdo-widget-title">${escapeAttr(potmConfig.title || 'Игрок месяца')}</div>
+        <div class="bdo-widget-meta">
+          <span>${myPlayer ? `Ваш выбор: ${escapeAttr(myPlayer.name)}` : `${nominees.length} номинантов`}</span>
+          <span>•</span>
+          <span>Голосов: ${total}</span>
+        </div>
+      </div>
+      <button type="button" class="bdo-widget-cta potm-widget-cta" onclick="event.stopPropagation(); openPotmModal();">${isClosed ? 'Итоги' : (myPlayer ? 'Открыть' : 'Голосовать')}</button>
+    </div>
+  `;
+
+  slots.forEach(s => { s.innerHTML = html; s.style.display = 'block'; });
+}
+
+async function openPotmModal() {
+  const modal = document.getElementById('potm-modal');
+  if (!modal) return;
+  modal.style.zIndex = ++modalZCounter;
+  modal.classList.add('active');
+  syncBodyModalLock();
+  renderPotmModalBody();
+  await fetchPotmVotesFresh();
+  renderPotmModalBody();
+  renderPotmWidgets();
+}
+
+function closePotmModal() {
+  const modal = document.getElementById('potm-modal');
+  if (modal) modal.classList.remove('active');
+  syncBodyModalLock();
+}
+
+function sharePotmLink() {
+  const url = isInsideTelegramMiniApp() ? buildTgMiniAppLink('potm') : `${getShareBaseUrl()}?potm=1`;
+  copyShareUrl(url, potmConfig.title || 'Игрок месяца');
+}
+
+function renderPotmModalBody() {
+  const body = document.getElementById('potm-modal-body');
+  if (!body) return;
+  const isClosed = potmConfig.status === 'closed';
+  const subEl = document.getElementById('potm-modal-top-sub');
+  if (subEl) subEl.textContent = isClosed ? 'Итоги голосования' : 'Голосование открыто';
+
+  const nominees = getPotmNomineePlayers();
+  if (nominees.length === 0) {
+    body.innerHTML = '<div class="empty-card-placeholder">Номинанты месяца ещё не выбраны.</div>';
+    return;
+  }
+
+  const user = (typeof getCurrentTelegramUser === 'function') ? getCurrentTelegramUser() : null;
+  const isLoggedIn = Boolean(user && user.id);
+  const myVote = getCurrentUserPotmVote();
+  const myVotedId = myVote ? String(myVote.playerId) : null;
+  const myVotedPlayer = myVotedId ? nominees.find(p => String(p.id) === myVotedId) : null;
+  const { counts, total } = getPotmVoteStats();
+  const showResults = isClosed;
+
+  const enriched = nominees.map((p, idx) => {
+    const v = counts[String(p.id)] || 0;
+    const pct = total > 0 ? Math.round((v / total) * 100) : 0;
+    const summary = getPlayerSeasonSummary(p);
+    return { player: p, votes: v, pct, summary, origIdx: idx };
+  });
+
+  const getAvgR = (it) => (it.summary && it.summary.avgRating) ? it.summary.avgRating : 0;
+  const displayList = (showResults && total > 0)
+    ? [...enriched].sort((a, b) => (b.votes - a.votes) || (getAvgR(b) - getAvgR(a)))
+    : [...enriched].sort((a, b) => (getAvgR(b) - getAvgR(a)) || (a.origIdx - b.origIdx));
+
+  const topVotes = (showResults && total > 0) ? displayList[0].votes : 0;
+  const mvpIconSrc = (typeof AWARD_TROPHY_IMAGES !== 'undefined' && AWARD_TROPHY_IMAGES['⭐']) ? AWARD_TROPHY_IMAGES['⭐'] : '';
+
+  let noticeHtml = '';
+  if (!isClosed && !isLoggedIn) {
+    noticeHtml = `
+      <div class="bdo-notice-bar auth">
+        <span>Войдите через Telegram, чтобы проголосовать (1 голос на аккаунт).</span>
+        <button type="button" class="bdo-auth-btn" onclick="closePotmModal(); switchMainTab('profile', document.getElementById('profile-nav-btn'))">Войти через Telegram</button>
+      </div>
+    `;
+  } else if (myVotedPlayer) {
+    noticeHtml = `
+      <div class="bdo-notice-bar voted">
+        <span>Ваш голос учтён: <strong>${escapeAttr(myVotedPlayer.name)}</strong></span>
+        ${!isClosed ? `<button type="button" class="bdo-cancel-vote-btn" onclick="cancelPotmVote()">Отменить голос</button>` : ''}
+      </div>
+    `;
+  }
+
+  let winnerHtml = '';
+  if (isClosed && total > 0 && displayList[0].votes > 0) {
+    const w = displayList[0];
+    winnerHtml = `
+      <div class="bdo-winner-banner">
+        <div class="bdo-winner-avatar">${renderAvatarInner(w.player.photo_url, w.player.number || '★')}</div>
+        <div style="flex:1; min-width:0;">
+          <div class="bdo-widget-kicker" style="margin-bottom:2px;">ИГРОК МЕСЯЦА</div>
+          <div style="font-size:17px; font-weight:900; color:var(--text);">${escapeAttr(w.player.name)}</div>
+          <div style="font-size:12.5px; font-weight:700; color:var(--text-secondary); margin-top:2px;">${w.votes} ${pluralizeRu(w.votes, 'голос', 'голоса', 'голосов')} (${w.pct}%) из ${total}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  const cardsHtml = displayList.map((item, rankIdx) => {
+    const p = item.player;
+    const pid = String(p.id);
+    const isPicked = myVotedId === pid;
+    const isLeader = showResults && topVotes > 0 && item.votes === topVotes;
+    const posStr = getPlayerPositionsString(p).split(',').slice(0, 2).join(', ');
+    const safeName = p.name.replace(/'/g, "\\'");
+    const rankNum = rankIdx + 1;
+    const rankCls = (showResults && total > 0) ? (rankNum === 1 ? 'r1' : (rankNum === 2 ? 'r2' : (rankNum === 3 ? 'r3' : ''))) : '';
+    const avgR = item.summary && item.summary.avgRating ? item.summary.avgRating : null;
+
+    let btnHtml = '';
+    if (!isClosed) {
+      if (isPicked) btnHtml = `<button type="button" class="bdo-vote-btn picked" onclick="cancelPotmVote()">Ваш выбор ✓ • Отменить</button>`;
+      else if (isLoggedIn && !myVotedId) btnHtml = `<button type="button" class="bdo-vote-btn" onclick="castPotmVote('${pid}')">Голосовать</button>`;
+      else if (!isLoggedIn) btnHtml = `<button type="button" class="bdo-vote-btn" onclick="closePotmModal(); switchMainTab('profile', document.getElementById('profile-nav-btn'))">Войти для голоса</button>`;
+    }
+
+    return `
+      <div class="bdo-card ${isPicked ? 'is-picked' : ''} ${isLeader ? 'is-leader' : ''}">
+        <span class="bdo-rank-badge ${rankCls}">${showResults && total > 0 ? '#' + rankNum : (p.number ? '#' + p.number : rankNum)}</span>
+        ${avgR ? `<span class="bdo-rating-badge" style="background:${getRatingColor(avgR)};">${formatMatchRating(avgR)}</span>` : ''}
+        <div class="bdo-avatar" onclick="closePotmModal(); openPlayerProfileByName('${safeName}')">${renderAvatarInner(p.photo_url, p.number || '•')}</div>
+        <div class="bdo-name" onclick="closePotmModal(); openPlayerProfileByName('${safeName}')">${escapeAttr(p.name)}</div>
+        <div class="bdo-pos">${escapeAttr(posStr || 'Игрок')}</div>
+        ${item.summary ? `<div class="bdo-mini-stats"><span>М: ${item.summary.mp}</span><span>Г: ${item.summary.gls}</span><span>П: ${item.summary.ast}</span></div>` : ''}
+        ${showResults ? `
+          <div class="bdo-votes-block">
+            <div class="bdo-votes-row"><span>${item.votes} ${pluralizeRu(item.votes, 'голос', 'голоса', 'голосов')}</span><span class="bdo-votes-pct">${item.pct}%</span></div>
+            <div class="bdo-bar-track"><div class="bdo-bar-fill" style="width:${item.pct}%;"></div></div>
+          </div>
+        ` : ''}
+        ${btnHtml}
+      </div>
+    `;
+  }).join('');
+
+  body.innerHTML = `
+    <div class="bdo-hero">
+      <div class="bdo-hero-trophy">${mvpIconSrc ? `<img src="${mvpIconSrc}" alt="POTM">` : '⭐'}</div>
+      <div class="bdo-hero-text">
+        <div class="bdo-hero-title">${escapeAttr(potmConfig.title || 'Игрок месяца')}</div>
+        ${potmConfig.subtitle ? `<div class="bdo-hero-sub">${escapeAttr(potmConfig.subtitle)}</div>` : ''}
+        <div class="bdo-hero-pills">
+          <span class="bdo-pill ${isClosed ? 'done' : 'gold'}">${isClosed ? 'Голосование завершено' : 'Голосование открыто'}</span>
+          <span class="bdo-pill">${nominees.length} номинантов</span>
+          <span class="bdo-pill">Всего голосов: ${total}</span>
+          ${!showResults ? `<span class="bdo-pill">Результаты скрыты до финала</span>` : ''}
+        </div>
+      </div>
+    </div>
+    ${noticeHtml}
+    ${winnerHtml}
+    <div class="bdo-grid">${cardsHtml}</div>
+  `;
+}
+
+async function castPotmVote(playerId) {
+  if (potmVotingBusy || potmConfig.status === 'closed') return;
+  const user = (typeof getCurrentTelegramUser === 'function') ? getCurrentTelegramUser() : null;
+  if (!user || !user.id) return;
+  const nominee = allSquad.find(p => String(p.id) === String(playerId));
+  if (!nominee) return;
+
+  potmVotingBusy = true;
+  try {
+    await fetchPotmVotesFresh();
+    const uid = String(user.id);
+    if (potmVotesStore.votes[uid]) {
+      alert('Вы уже проголосовали! Отмените текущий голос, чтобы выбрать другого игрока.');
+      renderPotmModalBody();
+      return;
+    }
+    const displayName = [user.first_name, user.last_name].filter(Boolean).join(' ').trim() || user.username || ('ID ' + uid);
+    potmVotesStore.pollId = potmConfig.id || 'default';
+    potmVotesStore.votes[uid] = { playerId: String(playerId), tgName: displayName, tgUsername: user.username || '', at: new Date().toISOString() };
+    await persistAppSettingJson(POTM_VOTES_KEY, potmVotesStore);
+    renderPotmModalBody();
+    renderPotmWidgets();
+    syncPotmAdminForm();
+    showShareToast(`Голос за ${nominee.name} учтён!`);
+  } catch (e) {
+    alert('Ошибка сохранения голоса: ' + (e.message || e));
+  } finally {
+    potmVotingBusy = false;
+  }
+}
+
+async function cancelPotmVote() {
+  if (potmVotingBusy || potmConfig.status === 'closed') return;
+  const user = (typeof getCurrentTelegramUser === 'function') ? getCurrentTelegramUser() : null;
+  if (!user || !user.id) return;
+  potmVotingBusy = true;
+  try {
+    await fetchPotmVotesFresh();
+    delete potmVotesStore.votes[String(user.id)];
+    await persistAppSettingJson(POTM_VOTES_KEY, potmVotesStore);
+    renderPotmModalBody();
+    renderPotmWidgets();
+    syncPotmAdminForm();
+    showShareToast('Голос отменён — можно выбрать другого игрока');
+  } catch (e) {
+    alert('Ошибка: ' + (e.message || e));
+  } finally {
+    potmVotingBusy = false;
+  }
+}
+
+function updatePotmAdminCount() {
+  const checked = document.querySelectorAll('#potm-admin-nominees-list input[type="checkbox"]:checked');
+  const cntEl = document.getElementById('potm-admin-nominees-count');
+  if (cntEl) cntEl.textContent = String(checked.length);
+}
+
+function onTogglePotmNominee(cb) {
+  const checked = document.querySelectorAll('#potm-admin-nominees-list input[type="checkbox"]:checked');
+  if (checked.length > POTM_MAX_NOMINEES) {
+    cb.checked = false;
+    alert(`Можно выбрать не более ${POTM_MAX_NOMINEES} номинантов.`);
+    return;
+  }
+  updatePotmAdminCount();
+}
+
+function autoSelectTop6PotmNominees() {
+  const clubVal = document.getElementById('potm-admin-club')?.value || 'both';
+  const pool = clubVal === 'both' ? allSquad : getSquadForClub(clubVal);
+  const ranked = [...pool].sort((a, b) => {
+    const sa = getPlayerSeasonSummary(a);
+    const sb = getPlayerSeasonSummary(b);
+    return ((sb?.avgRating || 0) - (sa?.avgRating || 0)) || ((sb?.gls || 0) - (sa?.gls || 0));
+  }).slice(0, POTM_MAX_NOMINEES).map(p => String(p.id));
+
+  document.querySelectorAll('#potm-admin-nominees-list input[type="checkbox"]').forEach(cb => {
+    cb.checked = ranked.includes(String(cb.value));
+  });
+  updatePotmAdminCount();
+}
+
+function syncPotmAdminForm() {
+  const banner = document.getElementById('potm-admin-status-banner');
+  const enEl = document.getElementById('potm-admin-enabled');
+  const clubEl = document.getElementById('potm-admin-club');
+  const titleEl = document.getElementById('potm-admin-title');
+  const subEl = document.getElementById('potm-admin-subtitle');
+  const statusEl = document.getElementById('potm-admin-status');
+  const listEl = document.getElementById('potm-admin-nominees-list');
+  const sumEl = document.getElementById('potm-admin-votes-summary');
+
+  const { counts, total, votesMap } = getPotmVoteStats();
+  if (enEl) enEl.checked = Boolean(potmConfig.enabled);
+  if (clubEl) clubEl.value = potmConfig.club || 'both';
+  if (titleEl) titleEl.value = potmConfig.title || 'Игрок месяца';
+  if (subEl) subEl.value = potmConfig.subtitle || 'Выберите лучшего игрока по итогам месяца';
+  if (statusEl) statusEl.value = potmConfig.status === 'closed' ? 'closed' : 'open';
+
+  if (banner) {
+    banner.textContent = potmConfig.enabled
+      ? `Статус: активно • ${potmConfig.status === 'closed' ? 'Завершено' : 'Открыто'} • Голосов: ${total}`
+      : `Статус: выключено • Голосов: ${total}`;
+  }
+
+  if (listEl) {
+    const selSet = new Set((potmConfig.nominees || []).map(String));
+    listEl.innerHTML = allSquad.length === 0
+      ? '<div style="grid-column:1/-1; font-size:12px; color:var(--hint);">Загрузка состава...</div>'
+      : allSquad.map(p => `
+          <label class="bdo-admin-nominee-opt">
+            <input type="checkbox" value="${p.id}" ${selSet.has(String(p.id)) ? 'checked' : ''} onchange="onTogglePotmNominee(this)">
+            <span>${p.number ? '#' + p.number + ' ' : ''}${escapeAttr(p.name)}</span>
+          </label>
+        `).join('');
+    updatePotmAdminCount();
+  }
+
+  if (sumEl) {
+    const nominees = getPotmNomineePlayers();
+    if (nominees.length === 0) { sumEl.innerHTML = ''; return; }
+    const sorted = [...nominees].map(p => ({ player: p, votes: counts[String(p.id)] || 0 })).sort((a, b) => b.votes - a.votes);
+    const rowsHtml = sorted.map((r, i) => `
+      <div class="bdo-admin-vote-row">
+        <span>${i + 1}. ${escapeAttr(r.player.name)}</span>
+        <span style="color:var(--brand-text);">${r.votes} (${total > 0 ? Math.round((r.votes / total) * 100) : 0}%)</span>
+      </div>
+    `).join('');
+    const voters = Object.entries(votesMap);
+    const votersHtml = voters.length > 0
+      ? `<details style="margin-top:8px;"><summary style="cursor:pointer; font-size:12px; font-weight:700; color:var(--text-secondary);">Кто проголосовал (${voters.length})</summary><div class="bdo-admin-voters-list">${voters.map(([uid, v]) => {
+          const pl = allSquad.find(x => String(x.id) === String(v.playerId));
+          const who = v.tgUsername ? `${escapeAttr(v.tgName || '')} (@${escapeAttr(v.tgUsername)})` : escapeAttr(v.tgName || ('ID ' + uid));
+          return `<div>• ${who} → <strong>${escapeAttr(pl ? pl.name : ('ID ' + v.playerId))}</strong></div>`;
+        }).join('')}</div></details>`
+      : '';
+    sumEl.innerHTML = `<div class="sofa-field-label" style="margin-top:0;">Результаты месяца (голосов: ${total})</div>${rowsHtml}${votersHtml}`;
+  }
+}
+
+async function savePotmSettings() {
+  if (!isAdmin) return alert('Только админ может управлять голосованием.');
+  const enabled = Boolean(document.getElementById('potm-admin-enabled')?.checked);
+  const club = document.getElementById('potm-admin-club')?.value || 'both';
+  const title = (document.getElementById('potm-admin-title')?.value || '').trim() || 'Игрок месяца';
+  const subtitle = (document.getElementById('potm-admin-subtitle')?.value || '').trim();
+  const status = document.getElementById('potm-admin-status')?.value === 'closed' ? 'closed' : 'open';
+  const nominees = Array.from(document.querySelectorAll('#potm-admin-nominees-list input[type="checkbox"]:checked'))
+    .map(cb => String(cb.value))
+    .slice(0, POTM_MAX_NOMINEES);
+
+  if (enabled && nominees.length < 2) return alert('Выберите минимум 2 номинантов!');
+
+  potmConfig = { id: potmConfig.id || String(Date.now()), enabled, club, title, subtitle, status, nominees };
+  try {
+    await persistAppSettingJson(POTM_CONFIG_KEY, potmConfig);
+    recordStaffAction('trophies');
+    syncPotmAdminForm();
+    renderPotmWidgets();
+    alert(enabled ? 'Голосование «Игрок месяца» сохранено!' : 'Настройки сохранены (голосование скрыто).');
+  } catch (e) {
+    alert('Ошибка сохранения: ' + (e.message || e));
+  }
+}
+
+async function resetPotmVotes() {
+  if (!isAdmin) return;
+  if (!confirm('Сбросить все голоса «Игрока месяца»?')) return;
+  potmVotesStore = { pollId: String(Date.now()), votes: {} };
+  try {
+    await persistAppSettingJson(POTM_VOTES_KEY, potmVotesStore);
+    recordStaffAction('trophies');
+    syncPotmAdminForm();
+    renderPotmWidgets();
+    if (document.getElementById('potm-modal')?.classList.contains('active')) renderPotmModalBody();
+    alert('Голоса сброшены.');
+  } catch (e) {
+    alert('Ошибка: ' + (e.message || e));
   }
 }
